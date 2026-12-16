@@ -188,6 +188,12 @@ and `perf` are listed), so a commit's subject is written for the people who will
 the repository keeps no changelog file. `just notes` shows what the next release will say.
 `just dev-build` builds `dev` into the `dev-build` pre-release, the Dev channel.
 
+### Trying the first time
+
+`just first-run` opens Musubi as on its first day, in a throwaway home folder: the opening over
+the whole screen, then the first steps. It only reports what the buttons would do, and leaves
+your settings alone.
+
 ### Trying updates locally
 
 On macOS `scripts/try-update.sh install` plays a whole update: a copy of the app in a throwaway

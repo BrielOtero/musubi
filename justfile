@@ -31,6 +31,10 @@ run:
 scene state:
     MUSUBI_DRY_RUN=1 MUSUBI_SCENE='{{ state }}' cargo run -p musubi-desktop --bin musubi
 
+# Open Musubi as on its first day, with nothing of yours touched: the opening, then the first steps.
+first-run:
+    scripts/first-run.sh
+
 # Its settings are its own, in target/simulated: delete that folder to start over.
 # Open the window with every supported mouse simulated; add a scene if wanted: `just hardware theme=light`.
 hardware scene="":
