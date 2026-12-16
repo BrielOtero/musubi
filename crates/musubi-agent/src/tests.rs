@@ -2,9 +2,13 @@
 //! what would reach the system instead of pressing anything.
 
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use musubi_core::{
@@ -42,7 +46,17 @@ struct Recorder {
     front: Mutex<Option<App>>,
     glides: std::sync::atomic::AtomicBool,
     refused: std::sync::atomic::AtomicBool,
+    /// How often the loop has asked for the pointer, and the count when it was last moved.
+    asked: AtomicUsize,
+    moved_at: Mutex<Option<usize>>,
+    /// How many of `Agent::settle`'s marks the loop has reached.
+    reached: AtomicUsize,
 }
+
+/// A device no test has: reading it marks how far the loop has got.
+const MARK: &str = "Test:mark";
+/// A busy computer may take this long over what usually takes a millisecond.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 impl Recorder {
     fn record(&self, call: Call) {
@@ -51,6 +65,7 @@ impl Recorder {
 
     fn move_to(&self, point: Point) {
         *self.pointer.lock().unwrap() = Some(point);
+        *self.moved_at.lock().unwrap() = Some(self.asked.load(Ordering::SeqCst));
     }
 
     fn set_front(&self, app: Option<App>) {
@@ -64,6 +79,7 @@ impl Host for Recorder {
     }
 
     fn pointer(&self) -> Option<Point> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         *self.pointer.lock().unwrap()
     }
 
@@ -84,6 +100,10 @@ impl Host for Recorder {
     }
 
     fn read_settings(&self, device: &str) {
+        if device == MARK {
+            self.reached.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
         self.record(Call::Read(device.to_owned()));
     }
 
@@ -151,6 +171,7 @@ impl Agent {
         let (inputs, receiver) = mpsc::channel();
         let host = Arc::new(host);
         host.move_to((500.0, 500.0));
+        host.moved_at.lock().unwrap().take();
         let events = Arc::new(Mutex::new(Vec::new()));
         let (loop_host, loop_events) = (host.clone(), events.clone());
         let thread = thread::spawn(move || {
@@ -193,16 +214,39 @@ impl Agent {
     fn switch(&self, app: Option<App>) {
         self.host.set_front(app.clone());
         self.inputs.send(Input::Front(app)).unwrap();
-        thread::sleep(Duration::from_millis(20));
+        self.wait(20);
     }
 
     fn press(&self, mask: u16) {
         self.device(DeviceEvent::Buttons(md301().id, mask));
-        thread::sleep(Duration::from_millis(30));
+        self.wait(30);
     }
 
+    /// Lets this much time pass, then waits for the loop to catch up with it.
     fn wait(&self, milliseconds: u64) {
         thread::sleep(Duration::from_millis(milliseconds));
+        self.settle();
+    }
+
+    /// Waits until the loop has handled all it was sent and followed the pointer's last move.
+    fn settle(&self) {
+        if let Some(from) = self.host.moved_at.lock().unwrap().take() {
+            // Asked once for a press already sent, once for the move, and once after it. With no
+            // control held the loop does not ask, so this gives up soon.
+            let started = Instant::now();
+            while self.host.asked.load(Ordering::SeqCst) < from + 3
+                && started.elapsed() < Duration::from_secs(1)
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let next = self.host.reached.load(Ordering::SeqCst) + 1;
+        self.command(Command::ReadDevice(MARK.to_owned()));
+        let started = Instant::now();
+        while self.host.reached.load(Ordering::SeqCst) < next {
+            assert!(started.elapsed() < PATIENCE, "the loop is stuck");
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Stops the loop and returns what the window saw and what reached the system.
@@ -1028,6 +1072,9 @@ fn a_gesture_left_on_shows_as_held_and_ends_when_another_app_comes_forward() {
     agent.bring_to_front("/games/game");
     agent.press(DPI);
     agent.press(0);
+    // Left on, it measures from where the pointer is when next looked at: here, before it moves.
+    agent.host.move_to((500.0, 500.0));
+    agent.wait(0);
     agent.host.move_to((500.0, 400.0));
     agent.wait(60);
     agent.bring_musubi_to_front();
