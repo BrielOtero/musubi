@@ -110,7 +110,7 @@ pub(super) fn slot(open: &str) -> Option<Slot> {
 pub(super) fn release() -> Release {
     Release {
         version: Version::parse("0.2.0").expect("a version"),
-        notes_url: "https://github.com/musubi-industries/musubi/releases/tag/v0.2.0".into(),
+        notes_url: "https://github.com/BrielOtero/musubi/releases/tag/v0.2.0".into(),
         highlights: update::running_highlights()
             .into_iter()
             .map(|highlight| highlight.title.to_string())

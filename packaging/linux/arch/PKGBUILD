@@ -5,7 +5,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc='Gestures, actions and settings for your mouse'
 arch=('x86_64' 'aarch64')
-url='https://github.com/musubi-industries/musubi'
+url='https://github.com/BrielOtero/musubi'
 license=('AGPL-3.0-only')
 # libayatana-appindicator (tray) and vulkan-icd-loader are opened at run time, so nothing
 # finds them from the binary.

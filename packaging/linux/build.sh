@@ -11,7 +11,7 @@ cargo build --release --locked -p musubi-desktop --bins
 strip -s target/release/musubi
 for size in 64 128 256 512; do
   mkdir -p "target/linux/icons/$size"
-  target/release/musubi-icon "target/linux/icons/$size/io.github.musubi-industries.Musubi.png" "$size"
+  target/release/musubi-icon "target/linux/icons/$size/io.github.BrielOtero.Musubi.png" "$size"
 done
 scripts/third-party.py "$(rustc -vV | sed -n 's/^host: //p')" target/linux/THIRD-PARTY-LICENSES.txt
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)

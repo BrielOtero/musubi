@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prints the update feed the app reads, stable.json or dev.json, for the files of one build:
 #
-#   scripts/release-feed.sh 0.2.0 stable dist musubi-industries/musubi notes.md > stable.json
+#   scripts/release-feed.sh 0.2.0 stable dist BrielOtero/musubi notes.md > stable.json
 #
 # notes.md is this version's section from scripts/changelog.sh; its New lines are the
 # highlights. The app parses this JSON (`update::Release`): change its fields only together with it.

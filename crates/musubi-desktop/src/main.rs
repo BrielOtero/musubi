@@ -206,7 +206,7 @@ pub fn open_window(cx: &mut App) {
         window_background: backdrop(),
         window_min_size: Some(size(px(view::MIN_WIDTH), px(view::MIN_HEIGHT))),
         // Linux desktops find the window's name and icon through the `.desktop` file so named.
-        app_id: Some("io.github.musubi-industries.Musubi".into()),
+        app_id: Some("io.github.BrielOtero.Musubi".into()),
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
@@ -261,7 +261,7 @@ pub fn open_settings(cx: &mut App, section: Option<view::Section>) {
         }),
         window_background: backdrop(),
         window_min_size: Some(size(px(least_width), px(least_height))),
-        app_id: Some("io.github.musubi-industries.Musubi".into()),
+        app_id: Some("io.github.BrielOtero.Musubi".into()),
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {

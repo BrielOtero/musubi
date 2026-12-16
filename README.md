@@ -21,7 +21,7 @@ actions on your computer, and lets them work as one.
 
 ## Install
 
-Download Musubi from the [latest release](https://github.com/musubi-industries/musubi/releases/latest).
+Download Musubi from the [latest release](https://github.com/BrielOtero/musubi/releases/latest).
 
 **macOS 13 or later, Apple silicon:** open the `.dmg` and drag Musubi into Applications. Musubi is
 not signed with an Apple developer account, so macOS blocks it the first time: open it once, then

@@ -6,7 +6,7 @@ use std::{fmt::Write as _, process::Command, time::Duration};
 
 /// Enough presses to see the pattern, and few enough to read when a mouse never stops sending.
 pub const MOST_LINES: usize = 60;
-const NEW_ISSUE: &str = "https://github.com/musubi-industries/musubi/issues/new";
+const NEW_ISSUE: &str = "https://github.com/BrielOtero/musubi/issues/new";
 /// GitHub answers "URI too long" a little past 8,000 bytes.
 const LONGEST_LINK: usize = 7_500;
 

@@ -8,7 +8,10 @@ use std::path::Path;
 pub const BACKGROUND: &str = "--background";
 /// The autostart entry's name: the app's own id.
 #[cfg(any(target_os = "linux", test))]
-const ID: &str = "io.github.musubi-industries.Musubi";
+const ID: &str = "io.github.BrielOtero.Musubi";
+/// The id of Musubi 0.1.0, whose entry would keep starting Musubi with the switch off.
+#[cfg(any(target_os = "linux", test))]
+const OLD_ID: &str = "io.github.musubi-industries.Musubi";
 
 /// Whether the system opens Musubi at login, as Settings shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +53,10 @@ pub fn set(on: bool) -> anyhow::Result<()> {
 /// Writes the entry again while it is on: it names this program by its path, so a Musubi
 /// moved since keeps starting (Windows and Linux; macOS follows the app itself).
 pub fn refresh() {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = system::adopt() {
+        tracing::warn!(%error, "could not take over the old entry for opening at login");
+    }
     #[cfg(not(target_os = "macos"))]
     if state() == AtLogin::On
         && let Err(error) = system::add()
@@ -223,13 +230,21 @@ mod system {
     use super::{AtLogin, ID};
 
     /// Desktops start what this folder lists at login (XDG Autostart Specification).
-    fn entry() -> anyhow::Result<PathBuf> {
+    fn folder() -> anyhow::Result<PathBuf> {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|dir| dir.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
             .ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        Ok(config.join("autostart").join(format!("{ID}.desktop")))
+        Ok(config.join("autostart"))
+    }
+
+    fn entry() -> anyhow::Result<PathBuf> {
+        Ok(folder()?.join(format!("{ID}.desktop")))
+    }
+
+    pub fn adopt() -> anyhow::Result<()> {
+        Ok(super::adopt(&folder()?)?)
     }
 
     pub fn state() -> AtLogin {
@@ -249,6 +264,22 @@ mod system {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
+    }
+}
+
+/// Gives the entry under `OLD_ID` the app's own name, on or off as it was; an entry already
+/// there wins.
+#[cfg(any(target_os = "linux", test))]
+fn adopt(folder: &Path) -> std::io::Result<()> {
+    let old = folder.join(format!("{OLD_ID}.desktop"));
+    if !old.try_exists()? {
+        return Ok(());
+    }
+    let new = folder.join(format!("{ID}.desktop"));
+    if new.try_exists()? {
+        std::fs::remove_file(old)
+    } else {
+        std::fs::rename(old, new)
     }
 }
 
@@ -454,8 +485,31 @@ mod tests {
         let entry = desktop_entry(Path::new("/opt/My Apps/musubi"));
         assert!(entry.starts_with("[Desktop Entry]\n"));
         assert!(entry.contains("\nExec=\"/opt/My Apps/musubi\" --background\n"));
-        assert!(entry.contains("\nIcon=io.github.musubi-industries.Musubi\n"));
+        assert!(entry.contains("\nIcon=io.github.BrielOtero.Musubi\n"));
         assert!(starts(&entry));
+    }
+
+    #[test]
+    fn an_entry_under_the_old_id_is_taken_over_once() {
+        let folder = std::env::temp_dir().join(format!("musubi-autostart-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = folder.join(format!("{OLD_ID}.desktop"));
+        let new = folder.join(format!("{ID}.desktop"));
+
+        adopt(&folder).unwrap();
+        assert!(!new.exists(), "nothing to take over");
+
+        std::fs::write(&old, "Hidden=true").unwrap();
+        adopt(&folder).unwrap();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "Hidden=true");
+
+        std::fs::write(&old, "another").unwrap();
+        adopt(&folder).unwrap();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "Hidden=true");
+
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

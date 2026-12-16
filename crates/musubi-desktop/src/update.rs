@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 const BUILT: &str = env!("CARGO_PKG_VERSION");
 
 /// Where every release is listed, for a feed that names no notes of its own.
-const RELEASES: &str = "https://github.com/musubi-industries/musubi/releases";
+const RELEASES: &str = "https://github.com/BrielOtero/musubi/releases";
 /// curl gives up after this many seconds, so a stalled network never leaves "Checking…" up.
 const TIMEOUT_SECONDS: u32 = 15;
 /// A feed is about a kilobyte; anything past this is not one.
@@ -126,11 +126,11 @@ impl Channel {
     pub fn feed_url(self) -> &'static str {
         match self {
             Channel::Stable => {
-                "https://github.com/musubi-industries/musubi/releases/latest/download/stable.json"
+                "https://github.com/BrielOtero/musubi/releases/latest/download/stable.json"
             }
             // `dev-build`, not `dev`: a tag named like the branch would clash with it.
             Channel::Dev => {
-                "https://github.com/musubi-industries/musubi/releases/download/dev-build/dev.json"
+                "https://github.com/BrielOtero/musubi/releases/download/dev-build/dev.json"
             }
         }
     }
@@ -492,7 +492,7 @@ mod tests {
             "version": "0.2.0",
             "channel": "stable",
             "published": "2030-01-02T10:00:00Z",
-            "notes_url": "https://github.com/musubi-industries/musubi/releases/tag/v0.2.0",
+            "notes_url": "https://github.com/BrielOtero/musubi/releases/tag/v0.2.0",
             "highlights": ["A Home for every mouse", "Tell which buttons any mouse has"],
             "assets": {
                 "macos-arm64": { "url": "https://example.org/Musubi-0.2.0-macos-arm64.dmg", "sha256": "ab" },

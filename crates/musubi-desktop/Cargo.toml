@@ -123,11 +123,11 @@ assets = [
     { source = "target/release/musubi", dest = "/usr/bin/musubi", mode = "755" },
     { source = "packaging/linux/70-musubi.rules", dest = "/usr/lib/udev/rules.d/70-musubi.rules", mode = "644" },
     { source = "packaging/linux/musubi-uinput.conf", dest = "/usr/lib/modules-load.d/musubi.conf", mode = "644" },
-    { source = "packaging/linux/io.github.musubi-industries.Musubi.desktop", dest = "/usr/share/applications/io.github.musubi-industries.Musubi.desktop", mode = "644" },
-    { source = "target/linux/icons/64/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/64x64/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
-    { source = "target/linux/icons/128/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
-    { source = "target/linux/icons/256/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
-    { source = "target/linux/icons/512/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
+    { source = "packaging/linux/io.github.BrielOtero.Musubi.desktop", dest = "/usr/share/applications/io.github.BrielOtero.Musubi.desktop", mode = "644" },
+    { source = "target/linux/icons/64/io.github.BrielOtero.Musubi.png", dest = "/usr/share/icons/hicolor/64x64/apps/io.github.BrielOtero.Musubi.png", mode = "644" },
+    { source = "target/linux/icons/128/io.github.BrielOtero.Musubi.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.BrielOtero.Musubi.png", mode = "644" },
+    { source = "target/linux/icons/256/io.github.BrielOtero.Musubi.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.BrielOtero.Musubi.png", mode = "644" },
+    { source = "target/linux/icons/512/io.github.BrielOtero.Musubi.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.BrielOtero.Musubi.png", mode = "644" },
     { source = "LICENSE", dest = "/usr/share/doc/musubi/LICENSE", mode = "644" },
     { source = "ACKNOWLEDGEMENTS.md", dest = "/usr/share/doc/musubi/ACKNOWLEDGEMENTS.md", mode = "644" },
     { source = "target/linux/THIRD-PARTY-LICENSES.txt", dest = "/usr/share/doc/musubi/THIRD-PARTY-LICENSES.txt", mode = "644" },
@@ -144,7 +144,7 @@ post_uninstall_script = "packaging/linux/postrm"
 # from this crate's folder, but for target/release.
 [package.metadata.deb]
 name = "musubi"
-maintainer = "Musubi <https://github.com/musubi-industries/musubi>"
+maintainer = "Musubi <https://github.com/BrielOtero/musubi>"
 extended-description = "Gestures, actions and settings for your mouse: hold a button and move for media, shortcuts and desktops, and the mouse's own DPI, polling and buttons."
 section = "utils"
 priority = "optional"
@@ -155,11 +155,11 @@ assets = [
     ["target/release/musubi", "usr/bin/", "755"],
     ["../../packaging/linux/70-musubi.rules", "usr/lib/udev/rules.d/", "644"],
     ["../../packaging/linux/musubi-uinput.conf", "usr/lib/modules-load.d/musubi.conf", "644"],
-    ["../../packaging/linux/io.github.musubi-industries.Musubi.desktop", "usr/share/applications/", "644"],
-    ["../../target/linux/icons/64/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
-    ["../../target/linux/icons/128/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
-    ["../../target/linux/icons/256/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
-    ["../../target/linux/icons/512/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+    ["../../packaging/linux/io.github.BrielOtero.Musubi.desktop", "usr/share/applications/", "644"],
+    ["../../target/linux/icons/64/io.github.BrielOtero.Musubi.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["../../target/linux/icons/128/io.github.BrielOtero.Musubi.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../../target/linux/icons/256/io.github.BrielOtero.Musubi.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../target/linux/icons/512/io.github.BrielOtero.Musubi.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
     ["../../LICENSE", "usr/share/doc/musubi/", "644"],
     ["../../ACKNOWLEDGEMENTS.md", "usr/share/doc/musubi/", "644"],
     ["../../target/linux/THIRD-PARTY-LICENSES.txt", "usr/share/doc/musubi/", "644"],
