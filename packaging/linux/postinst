@@ -1,0 +1,6 @@
+#!/bin/sh
+# Applies 70-musubi.rules now. Reload first, then load uinput: its node must appear under
+# the new rule, or Musubi presses nothing until the next boot.
+udevadm control --reload-rules || true
+modprobe uinput || true
+udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc || true

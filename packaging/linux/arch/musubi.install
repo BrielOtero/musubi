@@ -1,0 +1,14 @@
+# The same steps as packaging/linux/postinst and postrm, which other packages run.
+post_install() {
+  udevadm control --reload-rules || true
+  modprobe uinput || true
+  udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc || true
+}
+
+post_upgrade() {
+  post_install
+}
+
+post_remove() {
+  udevadm control --reload-rules || true
+}

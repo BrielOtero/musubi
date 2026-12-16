@@ -1,0 +1,20 @@
+# Musubi for Arch Linux, from the tarball packaging/linux/build.sh makes (`build.sh tar`):
+# copy musubi-<version>-<arch>.tar.zst beside this file, then run makepkg -si.
+pkgname=musubi
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Gestures, actions and settings for your mouse'
+arch=('x86_64' 'aarch64')
+url='https://github.com/musubi-industries/musubi'
+license=('AGPL-3.0-only')
+# libayatana-appindicator (tray) and vulkan-icd-loader are opened at run time, so nothing
+# finds them from the binary.
+depends=('gtk3' 'libayatana-appindicator' 'vulkan-icd-loader' 'libxkbcommon-x11' 'wayland'
+         'libx11' 'libxcb' 'fontconfig' 'freetype2' 'dbus' 'systemd-libs')
+install=musubi.install
+source=("musubi-$pkgver-$CARCH.tar.zst")
+sha256sums=('SKIP')
+
+package() {
+  cp -a "$srcdir/usr" "$pkgdir/"
+}

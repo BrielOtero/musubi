@@ -1,0 +1,3 @@
+#!/bin/sh
+# Closes the mice and uinput again once 70-musubi.rules is gone.
+udevadm control --reload-rules || true
