@@ -1,0 +1,25 @@
+[package]
+name = "musubi-devices"
+description = "Reads the mice whose controls Musubi acts on."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+musubi-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# Shared, so the vendor's app or another mouse app can keep the same interface open.
+hidapi = { version = "2.6", features = ["macos-shared-device"] }
+
+# The ASUS settings service over Bluetooth, which the system keeps out of HID.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+btleplug = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+uuid = "1"
+
+# Windows reads HID devices through its own API, with no C library to build.
+[target.'cfg(windows)'.dependencies]
+hidapi = { version = "2.6", features = ["windows-native"] }
