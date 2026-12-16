@@ -1,0 +1,24 @@
+[package]
+name = "musubi-agent"
+description = "Musubi's background agent: reads the mice, runs the engine, carries out the actions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "musubi-agent"
+path = "src/main.rs"
+
+[dependencies]
+musubi-core.workspace = true
+musubi-devices.workspace = true
+musubi-platform.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
