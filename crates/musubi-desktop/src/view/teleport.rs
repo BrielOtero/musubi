@@ -67,10 +67,12 @@ pub(super) enum Seat {
     /// On the card at the foot of the sidebar.
     Card,
     WhatsNew,
+    /// Where the first steps made it (`setup`), which draw it themselves.
+    Steps,
 }
 
 /// Where each seat was last drawn, by `Seat as usize`.
-pub(super) type Places = [Option<Bounds<Pixels>>; 4];
+pub(super) type Places = [Option<Bounds<Pixels>>; 5];
 
 /// The way from one seat to the next, or the seat it rests in when both are the same.
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +89,19 @@ impl Trip {
             to: seat,
             started: Instant::now(),
         }
+    }
+
+    /// On its way from the first steps to its place in the window, already in the air: their
+    /// page is gone.
+    pub(super) fn from_steps() -> Self {
+        let mut trip = Self {
+            from: Seat::Steps,
+            to: Seat::Home,
+            started: Instant::now(),
+        };
+        let gone = Duration::from_secs_f32(GONE * trip.pace() / 1000.0);
+        trip.started = trip.started.checked_sub(gone).unwrap_or(trip.started);
+        trip
     }
 
     /// How much longer than written it takes: whole to a card, which nobody waits for, and
@@ -329,6 +344,14 @@ fn paint_shed(from: Point<Pixels>, to: Point<Pixels>, x: f32, rice: Rgba, window
 
 /// A flash, a ring running outwards and a fan of rice, `since` ms after it goes off.
 fn paint_burst(centre: Point<Pixels>, since: f32, light: Rgba, rice: Rgba, window: &mut Window) {
+    paint_ring(centre, since, light, window);
+    for grain in (0..updates::GRAINS).filter_map(|index| updates::grain(index, since)) {
+        updates::paint_grain(centre, &grain, rice, window);
+    }
+}
+
+/// The burst's flash and ring, `since` ms after it goes off.
+pub(super) fn paint_ring(centre: Point<Pixels>, since: f32, light: Rgba, window: &mut Window) {
     let x = since / RING;
     if (0.0..1.0).contains(&x) {
         let out = EASE_OUT.at(x);
@@ -347,16 +370,19 @@ fn paint_burst(centre: Point<Pixels>, since: f32, light: Rgba, rice: Rgba, windo
                 .border_color(with_alpha(light, 0.8 * faded)),
         );
     }
-    for grain in (0..updates::GRAINS).filter_map(|index| updates::grain(index, since)) {
-        updates::paint_grain(centre, &grain, rice, window);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SEATS: [Seat; 4] = [Seat::Away, Seat::Home, Seat::Card, Seat::WhatsNew];
+    const SEATS: [Seat; 5] = [
+        Seat::Away,
+        Seat::Home,
+        Seat::Card,
+        Seat::WhatsNew,
+        Seat::Steps,
+    ];
 
     fn ms(ms: f32) -> Duration {
         Duration::from_secs_f32(ms / 1000.0)

@@ -29,6 +29,8 @@ pub(super) enum Expression {
     Wink,
     Cat,
     Blink,
+    /// Round eyes and a small round mouth.
+    Wow,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +76,7 @@ impl Expression {
             Self::Happy => (ms(200), ms(900), ms(200)),
             Self::Wink | Self::Cat => (ms(180), ms(900), ms(200)),
             Self::Blink => (ms(90), Duration::ZERO, ms(140)),
+            Self::Wow => (ms(90), ms(560), ms(180)),
         };
         Phases { into, hold, back }
     }
@@ -192,6 +195,8 @@ impl Pose {
         let smile = icon::smile(m);
         const GRIN: [(f64, f64); 5] =
             [(-2.4, 0.2), (-1.2, 1.4), (0.0, 1.4), (1.2, 1.4), (2.4, 0.2)];
+        // So short that its thick stroke makes a dot.
+        const ROUND: [(f64, f64); 5] = [(0.0, 0.6), (0.0, 1.1), (0.0, 1.6), (0.0, 2.1), (0.0, 2.6)];
         const OMEGA: [(f64, f64); 5] = [
             (-5.0, -1.4),
             (-2.5, 2.4),
@@ -219,6 +224,10 @@ impl Pose {
                     dot(right - 0.5 * k, y - 1.5 * k, 0.91 * r),
                 ],
                 mouth: mouth(icon::mouth(m, OMEGA), stroke * 0.94),
+            },
+            Some(Expression::Wow) => Self {
+                eyes: [dot(left, y, 1.25 * r), dot(right, y, 1.25 * r)],
+                mouth: mouth(icon::mouth(m, ROUND), 2.6 * stroke),
             },
             Some(Expression::Blink) => Self {
                 eyes: [closed(left), closed(right)],
@@ -345,6 +354,22 @@ impl Stretch {
             lift: mix(from.lift, to.lift),
         }
     }
+}
+
+/// The face alone, over rice `points` across drawn in `bounds`, `amount` of the way to an
+/// expression if any.
+pub(super) fn paint_expression(
+    bounds: Bounds<Pixels>,
+    points: f32,
+    face: Option<(Expression, f32)>,
+    window: &mut Window,
+) {
+    let m = icon::measures(f64::from(points));
+    let rest = Pose::of(&m, None);
+    let pose = face.map_or(rest, |(expression, amount)| {
+        rest.towards(&Pose::of(&m, Some(expression)), amount)
+    });
+    paint_face(bounds, &pose, window);
 }
 
 fn paint_face(bounds: Bounds<Pixels>, pose: &Pose, window: &mut Window) {

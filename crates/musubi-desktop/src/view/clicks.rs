@@ -13,7 +13,7 @@ use gpui::{
     VisualTestContext, WindowBounds, WindowOptions, point, px, size,
 };
 use musubi_agent::Event;
-use musubi_core::{Config, store};
+use musubi_core::{Action, Config, Step, store};
 use serde_json::{Value, json};
 
 use super::{
@@ -26,6 +26,7 @@ use crate::{
     i18n::Language,
     install::Staged,
     model::{Delivery, Model, UpdateState},
+    prefs::Setup,
     update::{Release, Version},
 };
 
@@ -75,6 +76,7 @@ impl Bench {
         });
         let mut app = TestAppContext::single();
         let model = app.new(|_| Model::new(config, path, agent, true, true));
+        model.update(&mut app, |model, cx| model.set_setup(Setup::Done, cx));
         let shown = model.clone();
         let window = app.update(|cx| {
             let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
@@ -542,6 +544,150 @@ fn the_flight_stays_inside_the_smallest_window() {
             "{at:?}"
         );
     }
+}
+
+/// The window at the first of the first steps, with the ProArt shown.
+fn first_time() -> Bench {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    bench.model.update(&mut bench.cx, |model, cx| {
+        let index = model
+            .devices
+            .iter()
+            .position(|entry| entry.info.id == MD301)
+            .expect("that mouse");
+        model.select(index, cx);
+        model.set_setup(Setup::New, cx);
+        assert!(model.take_first_opening(cx), "the first time");
+        assert!(!model.take_first_opening(cx), "and only once");
+    });
+    bench.turn();
+    bench
+}
+
+impl Bench {
+    fn step(&self) -> Setup {
+        self.model.read_with(&self.cx, |model, _| model.prefs.setup)
+    }
+
+    /// Clicks, then waits for the first steps to come to `step`.
+    fn click_to(&mut self, name: &str, step: u8) {
+        self.click(name);
+        self.wait(&format!("step {step} after {name}"), |bench| {
+            bench.step() == Setup::Step(step)
+        });
+    }
+
+    /// What the mouse would set off.
+    fn fire(&mut self, action: Action) {
+        let step = Step::Press(action);
+        self.model.update(&mut self.cx, |model, cx| {
+            model.apply(
+                Event::Step {
+                    step,
+                    carried_out: false,
+                },
+                cx,
+            );
+        });
+        self.turn();
+    }
+}
+
+#[test]
+fn the_first_steps_set_a_button_and_end_at_home() {
+    let mut bench = first_time();
+    bench.click_to("first-next", 1);
+    bench.assert_inside("first-next", SMALLEST, "the smallest window");
+    // The permission is only asked for where it is missing.
+    bench.click_to("first-next", 3);
+    bench.click("first-Back-0");
+    bench.click("first-idea-1");
+    bench.wait("the thread to be tied", |bench| {
+        bench.step() == Setup::Step(4)
+    });
+    let saved = bench.saved(MD301, &back_bit(&bench));
+    assert!(
+        saved.is_object(),
+        "the gesture is the button's for good: {saved}"
+    );
+
+    assert!(bench.find("first-next").is_none(), "nothing tried yet");
+    bench.fire(Action::Media(0xe9));
+    assert!(bench.find("first-said").is_some(), "what it did is said");
+    bench.fire(Action::Media(0xe9));
+    assert!(bench.find("first-next").is_none(), "one direction, twice");
+    bench.fire(Action::Media(0xb5));
+    bench.assert_inside("first-next", SMALLEST, "two directions work");
+    bench.click_to("first-next", 5);
+    bench.click("first-finish");
+    bench.wait("Home", |bench| {
+        bench.find("settings").is_some() || bench.step() == Setup::Done
+    });
+    assert_eq!(bench.step(), Setup::Done);
+    assert!(bench.saved(MD301, &back_bit(&bench)).is_object());
+}
+
+fn back_bit(bench: &Bench) -> String {
+    bench.model.read_with(&bench.cx, |model, _| {
+        model.bit("Back").expect("a Back button").to_string()
+    })
+}
+
+#[test]
+fn going_back_takes_the_choice_back_and_can_choose_again() {
+    let mut bench = first_time();
+    bench.click_to("first-next", 1);
+    bench.click_to("first-next", 3);
+    bench.click("first-Back-0");
+    bench.click("first-idea-1");
+    bench.wait("the thread to be tied", |bench| {
+        bench.step() == Setup::Step(4)
+    });
+    bench.click_to("first-back", 3);
+    assert!(
+        bench.saved(MD301, &back_bit(&bench)).is_null(),
+        "the button is its own again"
+    );
+    bench.assert_inside("first-idea-0", SMALLEST, "another action to choose");
+    bench.click("first-back");
+    assert!(
+        bench.find("first-idea-0").is_none(),
+        "another button to choose"
+    );
+    bench.click_to("first-back", 1);
+    bench.click_to("first-back", 0);
+    assert!(bench.find("first-back").is_none(), "nowhere further back");
+}
+
+#[test]
+fn putting_the_button_off_leaves_the_mouse_as_it_was() {
+    let mut bench = first_time();
+    bench.click_to("first-next", 1);
+    bench.click_to("first-next", 3);
+    bench.click("first-Back-0");
+    bench.click_to("first-later", 5);
+    assert!(bench.saved(MD301, &back_bit(&bench)).is_null());
+    bench.assert_inside("first-finish", SMALLEST, "the way on");
+}
+
+#[test]
+fn the_first_steps_carry_on_where_they_were() {
+    let mut bench = first_time();
+    for step in [1, 3, 5] {
+        bench.model.update(&mut bench.cx, |model, cx| {
+            model.set_setup(Setup::Step(step), cx);
+        });
+        bench.show(|view, _| view.first = super::setup::FirstSteps::new());
+        bench.rest();
+        assert_eq!(bench.step(), Setup::Step(step));
+        assert!(bench.find("first-title").is_some());
+    }
+    // Trying needs the button, which starting again forgot: it is chosen again.
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.set_setup(Setup::Step(4), cx);
+    });
+    bench.show(|view, _| view.first = super::setup::FirstSteps::new());
+    bench.wait("the choice again", |bench| bench.step() == Setup::Step(3));
 }
 
 #[test]

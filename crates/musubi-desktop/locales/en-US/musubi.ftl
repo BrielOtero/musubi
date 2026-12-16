@@ -559,3 +559,33 @@ joystick-goes-on = Keep going in every direction
 joystick-goes-on-detail = While you stay to one side, keys stay down, and volume, zoom and scrolling repeat, faster the further you go.
 joystick-nothing-flows = None of this gesture's actions can keep going. Try keys, volume, zoom or scrolling.
 feel-joystick = Sensitivity: { $sensitivity }, as a joystick
+
+## The first steps: shown once, the first time Musubi opens, while an onigiri is made.
+## "Musubi" is a rice ball, and it means a knot: the words play on both.
+
+first-back = Back
+first-later = Not now
+first-rice = Let's make a musubi
+first-rice-detail = It's a rice ball, and it's a knot: you tie your mouse's buttons to the things you do all day.
+first-rice-go = Start with the rice
+first-mouse = Is this your mouse?
+first-mouse-detail = { $mouse }, connected. If you use another one, press any of its buttons.
+first-mouse-go = That's the one
+# No mouse Musubi knows by name is connected.
+first-any = Any mouse will do
+first-any-detail = Musubi doesn't recognise yours yet. If it's asleep, move it and it shows up here. If it's a different one, carry on: its buttons work too.
+first-any-go = Use my mouse
+first-allow = Wake it up
+first-allow-detail = Musubi presses keys when you move the mouse. macOS asks you to allow that once; Musubi opens again by itself and carries on here.
+first-button = Press a button you never use
+first-button-detail = On your mouse, the real one. Or click its dot here.
+first-idea = What should { $button } do?
+first-idea-detail = Hold it and move: each direction does something. You can change it all later.
+first-try = Now hold { $button } and move
+first-try-detail = Try two directions. They work for real, everywhere on your computer.
+first-try-go = That works
+first-done = All tied
+first-done-detail = Musubi keeps working with this window closed: you'll find it in the menu bar. Every other button is waiting here.
+first-done-untied = You're set
+first-done-untied-detail = Musubi keeps working with this window closed: you'll find it in the menu bar. Tie your first button whenever you like.
+first-done-go = Start using Musubi

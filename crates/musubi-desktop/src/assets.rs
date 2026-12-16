@@ -65,6 +65,7 @@ icons! {
     UpDown => "chevrons-up-down",
     Layers => "layers",
     Home => "house",
+    ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     Loader => "loader-circle",
     Sparkles => "sparkles",

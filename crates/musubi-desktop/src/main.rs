@@ -23,12 +23,15 @@ mod layout;
 mod login;
 mod model;
 mod motion;
+mod opening;
 mod palette;
 #[cfg(target_os = "macos")]
 mod permission;
 mod prefs;
 mod renders;
 mod report;
+mod rice;
+mod sound;
 mod tray;
 mod update;
 mod view;
@@ -189,8 +192,29 @@ fn main() {
     });
 }
 
-/// Brings the window forward, opening it again if it was closed.
+/// Where the window opens, on the screen.
+pub fn window_bounds(cx: &App) -> Bounds<gpui::Pixels> {
+    let (width, height) = (1360.0, 800.0);
+    #[cfg(debug_assertions)]
+    let (width, height) = view::scene_size().unwrap_or((width, height));
+    Bounds::centered(None, size(px(width), px(height)), cx)
+}
+
+/// Brings the window forward, opening it again if it was closed; the first time of all, the
+/// opening plays before it.
 pub fn open_window(cx: &mut App) {
+    let model = cx.global::<AppModel>().0.clone();
+    let first = model.update(cx, |model, cx| model.take_first_opening(cx));
+    #[cfg(debug_assertions)]
+    let first = first || (view::scene_opening().is_some() && model.read(cx).window.is_none());
+    if first && !motion::reduced() {
+        opening::play(model, cx);
+    } else {
+        show_window(cx);
+    }
+}
+
+pub fn show_window(cx: &mut App) {
     let model = cx.global::<AppModel>().0.clone();
     if let Some(handle) = model.read(cx).window
         && handle
@@ -200,10 +224,7 @@ pub fn open_window(cx: &mut App) {
         cx.activate(true);
         return;
     }
-    let (width, height) = (1360.0, 800.0);
-    #[cfg(debug_assertions)]
-    let (width, height) = view::scene_size().unwrap_or((width, height));
-    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    let bounds = window_bounds(cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {

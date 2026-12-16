@@ -62,6 +62,20 @@ pub struct Prefs {
     pub download_pictures: bool,
     /// Shows the main window's sidebar.
     pub sidebar: bool,
+    pub setup: Setup,
+}
+
+/// How far the first steps have come. A file from before them has none, and whoever wrote it
+/// needs none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Setup {
+    #[default]
+    Done,
+    /// Musubi has never opened here.
+    New,
+    /// At this step: macOS has Musubi start again once it is allowed, and it carries on.
+    Step(u8),
 }
 
 /// What `appearance.json` holds: the choices, and the version that last opened.
@@ -87,6 +101,7 @@ impl Default for Prefs {
             menu_bar: true,
             download_pictures: true,
             sidebar: true,
+            setup: Setup::Done,
         }
     }
 }
@@ -246,7 +261,11 @@ pub fn start(
 fn load(path: &Path) -> (Saved, bool) {
     let saved = match fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).map_err(anyhow::Error::from),
-        Err(error) if error.kind() == ErrorKind::NotFound => return (Saved::default(), false),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let mut fresh = Saved::default();
+            fresh.prefs.setup = Setup::New;
+            return (fresh, false);
+        }
         Err(error) => Err(error.into()),
     };
     match saved {
@@ -299,6 +318,7 @@ mod tests {
                 menu_bar: false,
                 download_pictures: false,
                 sidebar: false,
+                setup: Setup::Step(3),
             },
             last_version: "0.2.0".into(),
         }
@@ -315,7 +335,9 @@ mod tests {
     #[test]
     fn no_file_or_a_broken_one_gives_the_defaults() {
         let path = scratch();
-        assert_eq!(load(&path), (Saved::default(), false), "no file");
+        let mut fresh = Saved::default();
+        fresh.prefs.setup = Setup::New;
+        assert_eq!(load(&path), (fresh, false), "no file: the first time");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "{ nope").unwrap();
         assert_eq!(load(&path), (Saved::default(), true), "a broken one");

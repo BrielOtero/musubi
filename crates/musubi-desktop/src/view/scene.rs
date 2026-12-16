@@ -5,6 +5,10 @@
 //! `mouse=G203` picks the first mouse so named, once it connects (`just hardware` connects them
 //! all), and `open=memory` asks to change its memory.
 //!
+//! `setup=opening` plays the opening of the first time, held `at=<ms>` for a still, and
+//! `setup=<0 to 5>` starts at that one of the first steps, with `control=DPI` given a gesture
+//! already.
+//!
 //! Settings: `open=settings` opens its window as well, at `section=general|appearance|
 //! shortcuts|permissions|about`, with `menu=style|language` dropped open. `access=allowed|denied|
 //! dry-run` sets what the sidebar's foot and Permissions say about pressing keys.
@@ -41,6 +45,24 @@ pub(super) fn get(key: &str) -> Option<String> {
     })
 }
 
+/// The button `control=` names, given a gesture already for the last of the first steps.
+pub(super) fn first_button() -> Option<&'static str> {
+    let late = matches!(get("setup").as_deref(), Some("4" | "5"));
+    let name = get("control").filter(|_| late)?;
+    ["DPI", "Back", "Forward", "Middle", "Gesture"]
+        .into_iter()
+        .find(|known| *known == name)
+}
+
+/// Set once the first steps have moved on, so `setup=` stops holding them.
+static STEPPED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn stepped(to: u8) {
+    if get("setup").is_some_and(|step| step.parse() != Ok(to)) {
+        STEPPED.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Set once the sidebar is shown or hidden by hand, so `sidebar=` stops holding it.
 static SIDEBAR_BY_HAND: AtomicBool = AtomicBool::new(false);
 
@@ -61,6 +83,12 @@ pub(super) fn prefs(mut prefs: Prefs) -> Prefs {
         Some("light") => prefs.theme = Theme::Light,
         Some("dark") => prefs.theme = Theme::Dark,
         _ => {}
+    }
+    // Only where the steps start: they go on from there by themselves.
+    if let Some(step) = get("setup").and_then(|step| step.parse().ok())
+        && !STEPPED.load(Ordering::Relaxed)
+    {
+        prefs.setup = crate::prefs::Setup::Step(step);
     }
     match get("sidebar").as_deref() {
         _ if SIDEBAR_BY_HAND.load(Ordering::Relaxed) => {}

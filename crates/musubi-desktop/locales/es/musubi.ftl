@@ -550,3 +550,31 @@ joystick-goes-on = Seguir en todas las direcciones
 joystick-goes-on-detail = Mientras sigas hacia un lado, las teclas se quedan pulsadas, y el volumen, el zoom y el scroll se repiten, más rápido cuanto más te alejes.
 joystick-nothing-flows = Ninguna acción de este gesto puede seguir. Prueba con teclas, volumen, zoom o scroll.
 feel-joystick = Sensibilidad: { $sensitivity }, como joystick
+
+## The first steps: shown once, the first time Musubi opens, while an onigiri is made.
+
+first-back = Atrás
+first-later = Ahora no
+first-rice = Vamos a hacer un musubi
+first-rice-detail = Es una bola de arroz, y es un nudo: atas los botones de tu ratón a lo que haces todo el día.
+first-rice-go = Empezar por el arroz
+first-mouse = ¿Es este tu ratón?
+first-mouse-detail = { $mouse }, conectado. Si usas otro, pulsa cualquiera de sus botones.
+first-mouse-go = Es este
+first-any = Vale cualquier ratón
+first-any-detail = Musubi aún no reconoce el tuyo. Si está dormido, muévelo y aparecerá aquí. Si es otro, sigue: sus botones también funcionan.
+first-any-go = Usar mi ratón
+first-allow = Despiértalo
+first-allow-detail = Musubi pulsa teclas cuando mueves el ratón. macOS te pide permiso una vez; Musubi se vuelve a abrir solo y sigue por aquí.
+first-button = Pulsa un botón que no uses nunca
+first-button-detail = En tu ratón, el de verdad. O haz clic en su punto aquí.
+first-idea = ¿Qué hace { $button }?
+first-idea-detail = Mantenlo pulsado y mueve: cada dirección hace algo. Podrás cambiarlo todo después.
+first-try = Ahora mantén { $button } y mueve
+first-try-detail = Prueba dos direcciones. Funcionan de verdad, en todo el ordenador.
+first-try-go = Funciona
+first-done = Todo atado
+first-done-detail = Musubi sigue funcionando con esta ventana cerrada: lo encontrarás en la barra de menús. Los demás botones te esperan aquí.
+first-done-untied = Ya está
+first-done-untied-detail = Musubi sigue funcionando con esta ventana cerrada: lo encontrarás en la barra de menús. Ata tu primer botón cuando quieras.
+first-done-go = Empezar a usar Musubi

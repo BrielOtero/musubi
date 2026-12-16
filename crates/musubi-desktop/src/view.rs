@@ -25,7 +25,7 @@ use crate::{
     model::Model,
     motion::{self, EASE_OUT, Motions, Timing},
     palette::{Palette, Tabs},
-    prefs::{Look, Prefs, Theme},
+    prefs::{Look, Prefs, Setup, Theme},
 };
 
 mod all_mice;
@@ -46,6 +46,7 @@ mod scene;
 mod scroll;
 mod settings;
 mod settings_window;
+mod setup;
 mod shell;
 mod shortcut;
 mod teleport;
@@ -264,6 +265,7 @@ pub struct MusubiWindow {
     opening_due: Option<(String, Instant)>,
     /// What What's new shows, kept while it fades out.
     whats_new: Option<updates::WhatsNew>,
+    first: setup::FirstSteps,
     trip: teleport::Trip,
     places: std::rc::Rc<Cell<teleport::Places>>,
     /// Holds every animation timed by `since` this far in, for a test to look at.
@@ -538,6 +540,7 @@ impl MusubiWindow {
             opening: None,
             opening_due: None,
             whats_new: None,
+            first: setup::FirstSteps::new(),
             trip: teleport::Trip::resting(match kind {
                 Kind::Main => teleport::Seat::Home,
                 Kind::Settings(_) => teleport::Seat::Away,
@@ -1411,10 +1414,7 @@ impl MusubiWindow {
                 self.window_buttons = Some(mac);
             }
         }
-        let system_dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        let system_dark = is_dark(window.appearance());
         self.palette = Palette::new(look, prefs.theme.is_dark(system_dark), self.accent);
         self.lang = prefs.language.resolve();
         if self
@@ -1501,6 +1501,9 @@ impl MusubiWindow {
         self.restyle(&prefs, window, cx);
         self.text_system = Some(window.text_system().clone());
         self.default_font = window.text_style().font_family;
+        if let Setup::Step(step) = prefs.setup {
+            return self.first_steps(step, window, cx);
+        }
         let p = self.palette;
         let l = self.lang;
         let controls = self.controls(cx);
@@ -1938,6 +1941,23 @@ pub(crate) fn scene_settings() -> Option<Section> {
     (scene::get("open").as_deref() == Some("settings"))
         .then(|| scene::get("section").and_then(|name| Section::named(&name)))
         .map(Option::unwrap_or_default)
+}
+
+pub(crate) fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+/// Whether a scene asks for the opening, and the moment it holds it at, in seconds.
+#[cfg(debug_assertions)]
+pub(crate) fn scene_opening() -> Option<Option<f32>> {
+    (scene::get("setup").as_deref() == Some("opening")).then(|| {
+        scene::get("at")
+            .and_then(|ms| ms.parse().ok())
+            .map(|ms: f32| ms / 1000.0)
+    })
 }
 
 /// The window size a scene's `size=<width>x<height>` asks for.

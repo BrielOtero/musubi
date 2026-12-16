@@ -9,13 +9,13 @@ use std::{
 
 use gpui::{Context, Entity, Global, WindowHandle};
 use musubi_agent::{Command, Event, Handle};
-use musubi_core::{App, AppProfile, Binding, Config, InApp, Scrolling, Step, store};
+use musubi_core::{Action, App, AppProfile, Binding, Config, InApp, Scrolling, Step, store};
 use musubi_devices::{Change, DeviceInfo, Settings};
 
 use crate::{
     install::{self, Staged},
     login::AtLogin,
-    prefs::{self, Prefs, Saved, Updates},
+    prefs::{self, Prefs, Saved, Setup, Updates},
     update::{self, Release, Version},
     view::MusubiWindow,
 };
@@ -128,6 +128,8 @@ pub struct Model {
     /// Whether the system lets Musubi press keys; without it, actions do nothing.
     pub allowed: bool,
     pub last_action: Option<String>,
+    /// How many actions the buttons have set off, and the last one.
+    fired: (u64, Option<Action>),
     pub save_error: Option<String>,
     /// The settings file could not be read at the start; it stays where it is, to be mended,
     /// until the first change sets it aside.
@@ -200,6 +202,7 @@ impl Model {
             dry_run,
             allowed,
             last_action: None,
+            fired: (0, None),
             save_error: None,
             config_unreadable: false,
             config_kept: None,
@@ -386,17 +389,34 @@ impl Model {
             Event::Step {
                 step: Step::Press(action),
                 ..
-            } => self.last_action = Some(action.label()),
+            } => self.note(action),
             Event::Step {
                 step: Step::Glide(frame),
                 ..
             } => match frame.finished() {
-                Some(action) => self.last_action = Some(action.label()),
+                Some(action) => self.note(action),
                 None => return,
             },
             Event::Step { .. } => return,
         }
         cx.notify();
+    }
+
+    fn note(&mut self, action: Action) {
+        self.last_action = Some(action.label());
+        self.fired = (self.fired.0 + 1, Some(action));
+    }
+
+    pub fn fired(&self) -> (u64, Option<Action>) {
+        self.fired
+    }
+
+    /// The mouse one of whose buttons is held now, if it is not the one shown.
+    pub fn pressing(&self) -> Option<usize> {
+        let index = self.devices.iter().position(|entry| {
+            entry.presses.held != 0 && entry.info.id != musubi_devices::ANY_MOUSE
+        })?;
+        (index != self.selected).then_some(index)
     }
 
     /// The bindings shown while setting `app`, or every app.
@@ -642,6 +662,27 @@ impl Model {
             crate::renders::recheck();
         }
         cx.notify();
+    }
+
+    /// Whether Musubi opens for the first time here; only its first asker hears so.
+    pub fn take_first_opening(&mut self, cx: &mut Context<Self>) -> bool {
+        let first = self.prefs.setup == Setup::New;
+        if first {
+            self.set_setup(Setup::Step(0), cx);
+        }
+        first
+    }
+
+    pub fn set_setup(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        if self.prefs.setup != setup {
+            self.set_prefs(
+                Prefs {
+                    setup,
+                    ..self.prefs
+                },
+                cx,
+            );
+        }
     }
 
     fn save_prefs(&mut self) {

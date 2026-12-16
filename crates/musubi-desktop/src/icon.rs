@@ -69,7 +69,8 @@ fn triangle(px: f64, py: f64, [a, b, c]: [(f64, f64); 3]) -> f64 {
     if inside { -nearest } else { nearest }
 }
 
-fn rice(px: f64, py: f64) -> f64 {
+/// Signed distance to the rice, negative inside, in mark units.
+pub(crate) fn rice(px: f64, py: f64) -> f64 {
     triangle(px, py, RICE) - RICE_ROUND
 }
 

@@ -8,7 +8,7 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSAutoresizingMaskOptions, NSColor, NSColorSpace, NSView, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton,
-    NSWindowOrderingMode,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -44,6 +44,19 @@ pub fn attach(window: &gpui::Window) {
     );
     let backdrop: Retained<NSView> = Retained::into_super(backdrop);
     content.addSubview_positioned_relativeTo(&backdrop, NSWindowOrderingMode::Below, None);
+}
+
+/// Makes a window cover its whole screen, the menu bar and the Dock with it, without the frame,
+/// corners and shadow macOS gives windows.
+pub fn cover_screen(window: &gpui::Window) {
+    let Some(window) = ns_window(window) else {
+        return;
+    };
+    window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
+    window.setHasShadow(false);
+    if let Some(screen) = window.screen() {
+        window.setFrame_display(screen.frame(), true);
+    }
 }
 
 /// Shows or hides the close, minimise and zoom buttons, for when the window wears another

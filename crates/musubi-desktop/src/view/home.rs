@@ -250,7 +250,7 @@ impl MusubiWindow {
 
     /// The angled photo where the mouse has one, fitted into `width` by `height`; any mouse
     /// gets Musubi's own drawing, which its dots are placed on.
-    fn mouse_picture(
+    pub(super) fn mouse_picture(
         &self,
         art: layout::Picture,
         width: f32,
