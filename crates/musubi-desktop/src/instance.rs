@@ -14,6 +14,9 @@ const WAIT: Duration = Duration::from_millis(500);
 /// A Musubi that took the lock a moment ago may not listen yet, so a later launch asks this
 /// many times within `WAIT`.
 const ASK_TRIES: u32 = 10;
+/// A Musubi that quits hands the mice back first; past this it is taken to be staying.
+#[cfg(any(windows, test))]
+const QUITTING: Duration = Duration::from_secs(10);
 /// In bytes: longer lines are no request of ours.
 const LONGEST: u64 = 128;
 /// After a failed accept, as when the process is out of file handles: a pause, not a spin.
@@ -60,6 +63,16 @@ pub fn claim(place: &Path, request: Option<Request>) -> Claim {
             tracing::warn!(%error, place = %place.display(), "could not listen for later launches");
             Claim::Alone(None)
         }
+    }
+}
+
+/// Waits for the Musubi running to let go of `place`, as it does on quitting, for a while.
+#[cfg(any(windows, test))]
+pub fn wait_for_the_last(place: &Path) {
+    let free = || File::open(lock_path(place)).is_ok_and(|lock| lock.try_lock().is_ok());
+    let started = std::time::Instant::now();
+    while !free() && started.elapsed() < QUITTING {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -406,6 +419,26 @@ mod tests {
         let requests = listen(listener);
         assert!(matches!(claim(&place, Some(Request::Open)), Claim::Running));
         assert_eq!(requests.recv_timeout(WAIT * 4), Ok(Request::Open));
+    }
+
+    #[test]
+    fn after_an_update_the_new_one_waits_for_the_old_to_let_go() {
+        let place = scratch("after-update");
+        let lock = File::create(lock_path(&place)).unwrap();
+        lock.lock().unwrap();
+        let quitting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(lock);
+        });
+        let started = std::time::Instant::now();
+        wait_for_the_last(&place);
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(150) && waited < QUITTING,
+            "{waited:?}"
+        );
+        quitting.join().unwrap();
+        assert!(matches!(claim(&place, None), Claim::Alone(Some(_))));
     }
 
     #[test]

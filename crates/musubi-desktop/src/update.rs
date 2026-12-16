@@ -97,6 +97,16 @@ pub fn pretended_last_version() -> Option<&'static str> {
     simulated().updated_from.as_deref()
 }
 
+/// Has the Musubi an update opens say the version it really is, after the one pretended here.
+#[cfg(any(target_os = "macos", windows))]
+pub fn stop_pretending(opened: &mut std::process::Command) {
+    if let Some(version) = &simulated().version {
+        opened
+            .env_remove("MUSUBI_VERSION")
+            .env("MUSUBI_UPDATED_FROM", version);
+    }
+}
+
 /// A feed given as a path becomes a `file://` URL, which curl reads.
 fn feed_location(feed: &str) -> String {
     if feed.contains("://") {
@@ -236,6 +246,9 @@ pub struct Release {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Asset {
     pub url: String,
+    /// In hexadecimal.
+    #[serde(default)]
+    pub sha256: String,
 }
 
 impl Release {
@@ -248,6 +261,11 @@ impl Release {
     /// when none is built for this system.
     pub fn download_url(&self) -> &str {
         self.download_for(platform())
+    }
+
+    /// The build for the system Musubi runs on.
+    pub fn asset(&self) -> Option<&Asset> {
+        self.assets.get(platform()?)
     }
 
     fn download_for(&self, platform: Option<&str>) -> &str {
@@ -531,12 +549,14 @@ mod tests {
                     "windows-x64".to_owned(),
                     Asset {
                         url: "file:///etc/passwd".into(),
+                        ..Asset::default()
                     },
                 ),
                 (
                     "linux-x86_64".to_owned(),
                     Asset {
                         url: "https://example.org/linux".into(),
+                        ..Asset::default()
                     },
                 ),
             ]

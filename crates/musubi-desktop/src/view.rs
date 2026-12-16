@@ -263,6 +263,8 @@ pub struct MusubiWindow {
     opening_due: Option<(String, Instant)>,
     /// What What's new shows, kept while it fades out.
     whats_new: Option<updates::WhatsNew>,
+    /// When the card offering a newer version was closed, while it fades.
+    offer_closed: Option<Instant>,
     /// When a redraw already asked for is due.
     redraw_at: Cell<Option<Instant>>,
     /// The window's height at the last frame, for panels over it to fit.
@@ -527,6 +529,7 @@ impl MusubiWindow {
             opening: None,
             opening_due: None,
             whats_new: None,
+            offer_closed: None,
             redraw_at: Cell::new(None),
             window_height: plan::MIN_HEIGHT,
             home_scroll: Scroll::default(),
@@ -1547,6 +1550,11 @@ impl MusubiWindow {
             sidebar: shown * plan::SIDEBAR,
         });
         self.keep_opening(plan.shows_sidebar(), cx);
+        #[cfg(debug_assertions)]
+        if scene::get("press").as_deref() == Some("install") {
+            let model = self.model.clone();
+            cx.defer(move |cx| model.update(cx, |model, cx| model.install_update(cx)));
+        }
         let status = {
             let model = self.model.read(cx);
             let devices = model

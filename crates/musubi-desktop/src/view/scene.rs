@@ -9,8 +9,10 @@
 //! shortcuts|permissions|about`, with `menu=style|language` dropped open. `access=allowed|denied|
 //! dry-run` sets what the sidebar's foot and Permissions say about pressing keys.
 //!
-//! Updates: `update=idle|checking|uptodate|available|failed` sets the check's state in About
-//! and updates, and `available` puts the dot on the sidebar's Settings; `updated=<version>`
+//! Updates: `update=idle|checking|uptodate|failed` sets the check's state in About and updates,
+//! and `downloading|ready|installing|by-hand|not-installed` that of a newer version, which the
+//! sidebar's card offers once downloaded; `press=install` installs a real one as soon as it is
+//! ready; `updated=<version>`
 //! plays the opening after an update from that version; `open=whatsnew` opens What's new for
 //! the version running, rolling from `updated` when given, and `open=whatsnew-available` for
 //! one on offer; `at=<ms>` holds those moments that far in, for a still.
@@ -25,7 +27,8 @@ use musubi_core::Direction;
 
 use super::{Mode, Slot};
 use crate::{
-    model::UpdateState,
+    install::Staged,
+    model::{Delivery, UpdateState},
     prefs::{Prefs, Style, Theme},
     update::{self, Release, Version},
 };
@@ -124,7 +127,11 @@ pub(super) fn update_state(name: &str) -> Option<UpdateState> {
         "idle" => UpdateState::Idle,
         "checking" => UpdateState::Checking,
         "uptodate" => UpdateState::UpToDate,
-        "available" => UpdateState::Available(release()),
+        "downloading" => UpdateState::Available(release(), Delivery::Downloading),
+        "ready" => UpdateState::Available(release(), Delivery::Ready(Staged::default())),
+        "installing" => UpdateState::Available(release(), Delivery::Installing),
+        "by-hand" => UpdateState::Available(release(), Delivery::ByHand),
+        "not-installed" => UpdateState::Available(release(), Delivery::Failed),
         "failed" => UpdateState::Failed,
         _ => return None,
     })

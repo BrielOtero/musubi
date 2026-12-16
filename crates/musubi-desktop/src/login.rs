@@ -1,7 +1,6 @@
 //! Opening Musubi at login, in the background: a login item on macOS, the Run key on Windows and
 //! an autostart entry on Linux, read back each time so a change in the system's settings shows.
 
-#[cfg(any(not(windows), test))]
 use std::path::Path;
 
 /// What a start at login passes, for Musubi to start without opening its window.
@@ -106,8 +105,7 @@ pub fn launched_at_login() -> bool {
 }
 
 /// The app `exe` runs inside, if it runs from one.
-#[cfg(any(target_os = "macos", test))]
-fn app_bundle(exe: &Path) -> Option<&Path> {
+pub fn app_bundle(exe: &Path) -> Option<&Path> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
     let app = contents.parent()?;
@@ -119,8 +117,7 @@ fn app_bundle(exe: &Path) -> Option<&Path> {
 
 /// On a disk image, or translocated: macOS runs an app it has not seen moved from a
 /// quarantined download in a read-only copy of its own.
-#[cfg(any(target_os = "macos", test))]
-fn temporary(app: &Path) -> bool {
+pub fn temporary(app: &Path) -> bool {
     app.starts_with("/Volumes")
         || app
             .components()

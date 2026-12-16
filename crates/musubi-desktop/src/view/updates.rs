@@ -20,7 +20,7 @@ use super::{
 use crate::{
     assets::{Icon, icon},
     i18n::{Lang, Msg, msg},
-    model::UpdateState,
+    model::{Delivery, UpdateState},
     motion::{self, EASE_OUT, OVERSHOOT, SOFT_OUT, SPRING_SETTLES},
     palette::Palette,
     prefs::{Look, Prefs, Updates},
@@ -87,6 +87,8 @@ pub(super) struct Opening {
     /// The card was due while the sidebar was hidden.
     waited: bool,
     closed: Option<Instant>,
+    /// Closed or timed out, and on its way out.
+    leaving: bool,
     /// Since when the pointer has rested on the card, and how long it rested before.
     held_since: Option<Instant>,
     held_for: Duration,
@@ -100,6 +102,7 @@ impl Opening {
             card_in: None,
             waited: false,
             closed: None,
+            leaving: false,
             held_since: None,
             held_for: Duration::ZERO,
         }
@@ -278,6 +281,7 @@ impl MusubiWindow {
             .closed
             .map(|closed| closed.elapsed())
             .or_else(|| t.checked_sub(leaves_at));
+        opening.leaving = leaving.is_some();
         match leaving {
             Some(left) if reduced || left >= SPRING_SETTLES => self.opening = None,
             Some(_) => self.motions.borrow_mut().keep_busy(),
@@ -353,90 +357,27 @@ impl MusubiWindow {
             up + down
         };
         let left_of_bar = 1.0 - share(staying, CARD_FOR);
-        let row = |id: &'static str, glyph: Icon, label: String, special: bool| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded(px(p.radius_control - 2.0))
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .hover(move |style| style.bg(p.card_hover))
-                .when(special, |row| {
-                    row.text_color(p.accent).font_weight(FontWeight(550.0))
-                })
-                .child(icon(glyph, 14.0, if special { p.accent } else { p.text }))
-                .child(div().min_w_0().truncate().child(label))
-        };
         Some(
-            div()
-                .id("update-card")
+            self.foot_note("update-card")
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if let Some(opening) = this.opening.as_mut() {
                         opening.hover(*hovered, Instant::now());
                         cx.notify();
                     }
                 }))
-                .relative()
                 .top(px(rise))
                 .opacity(shown)
-                .mb(px(6.0))
-                .flex()
-                .flex_col()
-                .pt(px(12.0))
-                .px(px(10.0))
-                .pb(px(8.0))
-                .rounded(px(p.radius_card))
-                .bg(super::buttons::float(p))
-                .border_1()
-                .border_color(p.control_border)
-                .shadow_lg()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .px(px(2.0))
-                        .mb(px(6.0))
-                        .child(self.onigiri_drawn(
-                            &self.marks,
-                            CARD_MARK,
-                            Some((Expression::Happy, 1.0)),
-                            Stretch::NONE,
-                        ))
-                        .child(
-                            div().flex_1().min_w_0().flex().flex_col().child(
-                                div()
-                                    .whitespace_normal()
-                                    .text_size(px(13.0))
-                                    .line_height(px(17.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(l.t(msg::MUSUBI_UPDATED)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .id("update-card-close")
-                                .flex_none()
-                                .p(px(3.0))
-                                .rounded(px(4.0))
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(p.card_hover))
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.close_card(cx);
-                                }))
-                                .child(icon(Icon::Close, 13.0, p.muted)),
+                    self.foot_note_head(l.t(msg::MUSUBI_UPDATED), None).child(
+                        self.foot_note_close("update-card-close").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_card(cx)),
                         ),
+                    ),
                 )
                 .child(
-                    row(
+                    self.foot_note_whats_new(
                         "update-card-whats-new",
-                        Icon::Sparkles,
-                        l.fill(msg::WHATS_NEW_IN, &[&update::running()]),
-                        true,
+                        l.fill(msg::WHATS_NEW_IN, &[&update::running()]).into(),
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         let from = this.opening.as_ref().map(|opening| opening.from.clone());
@@ -463,6 +404,208 @@ impl MusubiWindow {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The card at the foot of the sidebar while a newer version waits: what it brings, and
+    /// the one step left.
+    pub(super) fn offer_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let l = self.lang;
+        let (release, delivery) = self.model.read(cx).offer()?;
+        let title = l.t(match delivery {
+            Delivery::Ready(_) => msg::OFFER_READY,
+            Delivery::Downloading | Delivery::Installing => msg::OFFER_INSTALLING,
+            Delivery::ByHand => msg::OFFER_AVAILABLE,
+            Delivery::Failed => msg::OFFER_NOT_INSTALLED,
+        });
+        let version = release.version.to_string();
+        let download = release.download_url().to_owned();
+        let installing = *delivery == Delivery::Installing;
+        let step = match delivery {
+            Delivery::Downloading | Delivery::Installing => None,
+            Delivery::Ready(_) => Some(self.install_button("offer-install", cx)),
+            Delivery::ByHand | Delivery::Failed => {
+                Some(self.download_button("offer-download", download))
+            }
+        };
+        let card =
+            self.foot_note("offer-card")
+                .child(self.foot_note_head(title, Some(version)).map(|head| {
+                    if installing {
+                        head.child(self.spinner())
+                    } else {
+                        head.child(self.foot_note_close("offer-close").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_offer(cx)),
+                        ))
+                    }
+                }))
+                .child(
+                    self.foot_note_whats_new("offer-whats-new", l.t(msg::WHATS_NEW).into())
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.open_whats_new_offered(cx);
+                        })),
+                )
+                .children(step.map(|button| button.mt(px(6.0)).mb(px(2.0)).text_center()));
+        if motion::reduced() {
+            return Some(card.into_any_element());
+        }
+        let left = self.offer_closed.map(|closed| closed.elapsed());
+        if left.is_some() {
+            self.motions.borrow_mut().keep_busy();
+        }
+        let (faded, dropped) = left.map_or((0.0, 0.0), |left| {
+            (
+                SOFT_OUT.at(share(left, CARD_FADE)),
+                CARD_DROP * motion::quick_spring(left.as_secs_f32()),
+            )
+        });
+        Some(
+            card.with_animation(
+                "offer-in",
+                Animation::new(SPRING_SETTLES),
+                move |card, t| {
+                    let since = SPRING_SETTLES.as_secs_f32() * t;
+                    card.opacity(SOFT_OUT.at(since / CARD_FADE.as_secs_f32()) * (1.0 - faded))
+                        .top(px(CARD_RISE * (1.0 - motion::quick_spring(since)) + dropped))
+                },
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn close_offer(&mut self, cx: &mut Context<Self>) {
+        if self.offer_closed.is_some() {
+            return;
+        }
+        self.offer_closed = Some(Instant::now());
+        cx.notify();
+        let fades = if motion::reduced() {
+            Duration::ZERO
+        } else {
+            CARD_FADE
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(fades).await;
+            let _ = this.update(cx, |this, cx| {
+                this.offer_closed = None;
+                this.model.update(cx, |model, cx| model.close_offer(cx));
+            });
+        })
+        .detach();
+    }
+
+    fn foot_note(&self, id: &'static str) -> gpui::Stateful<gpui::Div> {
+        let p = self.palette;
+        div()
+            .tagged(id)
+            .relative()
+            .mb(px(6.0))
+            .flex()
+            .flex_col()
+            .pt(px(12.0))
+            .px(px(10.0))
+            .pb(px(8.0))
+            .rounded(px(p.radius_card))
+            .bg(super::buttons::float(p))
+            .border_1()
+            .border_color(p.control_border)
+            .shadow_lg()
+    }
+
+    fn foot_note_head(&self, title: &'static str, detail: Option<String>) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(2.0))
+            .mb(px(6.0))
+            .child(self.onigiri_drawn(
+                &self.marks,
+                CARD_MARK,
+                Some((Expression::Happy, 1.0)),
+                Stretch::NONE,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .whitespace_normal()
+                    .text_size(px(13.0))
+                    .line_height(px(17.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .children(detail.map(|detail| {
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .line_height(px(15.5))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(self.palette.muted)
+                            .child(detail)
+                    })),
+            )
+    }
+
+    fn foot_note_close(&self, id: &'static str) -> gpui::Stateful<gpui::Div> {
+        let p = self.palette;
+        div()
+            .tagged(id)
+            .flex_none()
+            .p(px(3.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.card_hover))
+            .child(icon(Icon::Close, 13.0, p.muted))
+    }
+
+    fn foot_note_whats_new(
+        &self,
+        id: &'static str,
+        label: SharedString,
+    ) -> gpui::Stateful<gpui::Div> {
+        let p = self.palette;
+        div()
+            .tagged(id)
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(6.0))
+            .py(px(5.0))
+            .rounded(px(p.radius_control - 2.0))
+            .text_size(px(12.5))
+            .text_color(p.accent)
+            .font_weight(FontWeight(550.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.card_hover))
+            .child(icon(Icon::Sparkles, 14.0, p.accent))
+            .child(div().min_w_0().truncate().child(label))
+    }
+
+    fn install_button(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        self.accent_button(id, self.lang.t(msg::INSTALL_AND_RESTART), true)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.model.update(cx, |model, cx| model.install_update(cx));
+            }))
+    }
+
+    fn download_button(&self, id: &'static str, url: String) -> gpui::Stateful<gpui::Div> {
+        self.accent_button(id, self.lang.t(msg::DOWNLOAD), true)
+            .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url))
+    }
+
+    fn open_whats_new_offered(&mut self, cx: &mut Context<Self>) {
+        let offered = match &self.model.read(cx).update_state {
+            UpdateState::Available(release, _) => Some(WhatsNew::available(release)),
+            _ => None,
+        };
+        if let Some(whats_new) = offered {
+            self.open_whats_new(whats_new, cx);
+        }
     }
 
     fn close_card(&mut self, cx: &mut Context<Self>) {
@@ -736,32 +879,35 @@ impl MusubiWindow {
                     ),
                     vec![check("try-again", l.t(msg::TRY_AGAIN), cx)],
                 ),
-                UpdateState::Available(release) => {
-                    let download = release.download_url().to_owned();
-                    let line = state_line
-                        .text_color(p.text)
-                        .font_weight(FontWeight(550.0))
-                        .child(div().size(px(7.0)).flex_none().rounded_full().bg(p.accent))
-                        .child(l.fill(msg::UPDATE_AVAILABLE, &[&release.version]));
+                UpdateState::Available(release, delivery) => {
+                    let title = l.fill(delivery_title(delivery), &[&release.version]);
+                    let waits = matches!(delivery, Delivery::Downloading | Delivery::Installing);
+                    let line = if waits {
+                        state_line.child(self.spinner()).child(title)
+                    } else {
+                        state_line
+                            .text_color(p.text)
+                            .font_weight(FontWeight(550.0))
+                            .child(div().size(px(7.0)).flex_none().rounded_full().bg(p.accent))
+                            .child(title)
+                    };
+                    let step = match delivery {
+                        Delivery::Downloading | Delivery::Installing => None,
+                        Delivery::Ready(_) => Some(self.install_button("install", cx)),
+                        Delivery::ByHand | Delivery::Failed => Some(
+                            self.download_button("download", release.download_url().to_owned()),
+                        ),
+                    };
                     let whats_new = self
                         .quiet_button("available-whats-new", l.t(msg::WHATS_NEW))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            let offered = match &this.model.read(cx).update_state {
-                                UpdateState::Available(release) => {
-                                    Some(WhatsNew::available(release))
-                                }
-                                _ => None,
-                            };
-                            if let Some(whats_new) = offered {
-                                this.open_whats_new(whats_new, cx);
-                            }
+                            this.open_whats_new_offered(cx);
                         }))
                         .into_any_element();
-                    let download = self
-                        .accent_button("download", l.t(msg::DOWNLOAD), true)
-                        .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&download))
-                        .into_any_element();
-                    (Some(line), vec![whats_new, download])
+                    let actions = std::iter::once(whats_new)
+                        .chain(step.map(gpui::IntoElement::into_any_element))
+                        .collect();
+                    (Some(line), actions)
                 }
             };
         let head = div()
@@ -807,14 +953,6 @@ impl MusubiWindow {
                 selected: channel == updates.channel,
             })
             .collect();
-        let looks = [(true, msg::AUTOMATICALLY), (false, msg::WHEN_I_ASK)]
-            .into_iter()
-            .map(|(automatic, label)| Choice {
-                label: l.t(label).into(),
-                value: automatic,
-                selected: automatic == updates.automatic,
-            })
-            .collect();
         let channel = self.setting_row(
             l.t(msg::CHANNEL),
             Some(l.t(msg::UPDATES_DETAIL).into()),
@@ -828,20 +966,6 @@ impl MusubiWindow {
                     this.change_updates(|updates| updates.channel = channel, cx);
                 },
             ),
-        );
-        let look = self.setting_row(
-            l.t(msg::LOOK_FOR_UPDATES),
-            Some(
-                l.t(if updates.automatic {
-                    msg::LOOK_AUTOMATICALLY_DETAIL
-                } else {
-                    msg::LOOK_WHEN_ASKED_DETAIL
-                })
-                .into(),
-            ),
-            self.tabs("look", p.tabs, None, looks, cx, |this, automatic, cx| {
-                this.change_updates(|updates| updates.automatic = automatic, cx);
-            }),
         );
         let after_update = self.setting_row(
             l.t(msg::SHOW_WHATS_NEW_AFTER_UPDATE),
@@ -876,7 +1000,6 @@ impl MusubiWindow {
         self.settings_card(vec![
             head.into_any_element(),
             channel,
-            look,
             after_update,
             links.into_any_element(),
         ])
@@ -974,6 +1097,16 @@ impl MusubiWindow {
             .cursor_pointer()
             .active(|style| style.opacity(0.8))
             .child(label)
+    }
+}
+
+fn delivery_title(delivery: &Delivery) -> Msg {
+    match delivery {
+        Delivery::Downloading => msg::UPDATE_DOWNLOADING,
+        Delivery::Ready(_) => msg::UPDATE_READY,
+        Delivery::Installing => msg::UPDATE_INSTALLING,
+        Delivery::ByHand => msg::UPDATE_AVAILABLE,
+        Delivery::Failed => msg::UPDATE_NOT_INSTALLED,
     }
 }
 

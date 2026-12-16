@@ -96,19 +96,16 @@ impl Default for Prefs {
 #[serde(default)]
 pub struct Updates {
     pub channel: Channel,
-    /// Checks in the background, rather than only when asked.
-    pub automatic: bool,
     /// The first start after an update lights the window and says what changed.
     pub show_after_update: bool,
 }
 
-/// Written out rather than derived: a derived default would turn checks off for anyone whose
-/// file predates a field.
+/// Written out rather than derived: a derived default would turn What's new off for anyone
+/// whose file predates the field.
 impl Default for Updates {
     fn default() -> Self {
         Self {
             channel: Channel::Stable,
-            automatic: true,
             show_after_update: true,
         }
     }
@@ -297,7 +294,6 @@ mod tests {
                 any_mouse_seen: musubi_core::any_mouse::BACK,
                 updates: Updates {
                     channel: Channel::Dev,
-                    automatic: false,
                     show_after_update: false,
                 },
                 menu_bar: false,
@@ -386,20 +382,21 @@ mod tests {
     }
 
     #[test]
-    fn automatic_checks_are_on_unless_turned_off() {
+    fn what_changed_is_shown_unless_turned_off() {
         for saved in [
             "{}",
             r#"{"theme": "dark"}"#,
             r#"{"updates": {}}"#,
             r#"{"updates": {"channel": "dev"}}"#,
+            r#"{"updates": {"automatic": false}}"#,
         ] {
             let prefs: Prefs = serde_json::from_str(saved).unwrap();
-            assert!(prefs.updates.automatic, "{saved}");
             assert!(prefs.updates.show_after_update, "{saved}");
         }
         assert_eq!(Prefs::default().updates.channel, Channel::Stable);
-        let off: Prefs = serde_json::from_str(r#"{"updates": {"automatic": false}}"#).unwrap();
-        assert!(!off.updates.automatic);
+        let off: Prefs =
+            serde_json::from_str(r#"{"updates": {"show_after_update": false}}"#).unwrap();
+        assert!(!off.updates.show_after_update);
     }
 
     #[test]

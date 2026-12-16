@@ -412,9 +412,14 @@ impl MusubiWindow {
                     .child(div().h(px(8.0)))
                     .children(self.page_rows(cx))
                     .child(div().flex_1())
-                    .children(self.update_card(cx))
+                    .children(self.update_card(cx).or_else(|| self.offer_card(cx)))
                     .children(self.foot_card(status, cx))
-                    .child(self.settings_row(status.update_waiting, cx))
+                    .child({
+                        // The card says it already.
+                        let flagged =
+                            status.update_waiting && self.model.read(cx).offer().is_none();
+                        self.settings_row(flagged, cx)
+                    })
                     .child(div().h(px(8.0))),
             );
         div()

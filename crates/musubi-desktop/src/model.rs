@@ -13,6 +13,7 @@ use musubi_core::{App, AppProfile, Binding, Config, InApp, Scrolling, Step, stor
 use musubi_devices::{Change, DeviceInfo, Settings};
 
 use crate::{
+    install::{self, Staged},
     login::AtLogin,
     prefs::{self, Prefs, Saved, Updates},
     update::{self, Release, Version},
@@ -24,7 +25,6 @@ use crate::{
 const LINGER: Duration = Duration::from_millis(350);
 /// The first automatic check waits this long, so it never slows the start.
 const FIRST_CHECK: Duration = Duration::from_secs(10);
-/// Settings promises "a few times a day" (`look-automatically-detail`).
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// A mouse Musubi reads, or knows and waits for, with what the window shows of it.
@@ -148,6 +148,8 @@ pub struct Model {
     pub update_state: UpdateState,
     /// The newer version Settings has shown, so the sidebar stops pointing at it.
     update_seen: Option<Version>,
+    /// The newer version whose card in the sidebar was closed.
+    offer_closed: Option<Version>,
     /// Counts checks, so an answer that arrives after a newer check or a change of channel
     /// is dropped.
     update_check: u64,
@@ -209,6 +211,7 @@ impl Model {
             open_at_login: crate::login::state(),
             update_state: UpdateState::Idle,
             update_seen: None,
+            offer_closed: None,
             update_check: 0,
             checked_at: None,
             updated_from: std::cell::Cell::new(started.updated_from),
@@ -661,8 +664,7 @@ impl Model {
         }
     }
 
-    /// Takes the update choices from Settings. A new channel forgets what the other one
-    /// said; switching automatic checks on checks at once when one is due.
+    /// Takes the update choices from Settings. A new channel forgets what the other one said.
     pub fn set_updates(&mut self, updates: Updates, cx: &mut Context<Self>) {
         let before = self.prefs.updates;
         self.set_prefs(
@@ -675,20 +677,19 @@ impl Model {
         if updates.channel != before.channel {
             self.update_check += 1;
             self.update_state = UpdateState::Idle;
-            if updates.automatic {
-                self.check_for_updates(cx);
-            }
-        } else if updates.automatic && !before.automatic {
-            self.check_if_due(cx);
+            self.check_for_updates(cx);
         }
     }
 
-    /// Asks the channel's feed for a newer version, off the thread that draws.
+    /// Asks the channel's feed for a newer version, off the thread that draws. One already
+    /// on offer stays on offer meanwhile.
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         self.update_check += 1;
         let check = self.update_check;
         let channel = self.prefs.updates.channel;
-        self.update_state = UpdateState::Checking;
+        if !matches!(self.update_state, UpdateState::Available(..)) {
+            self.update_state = UpdateState::Checking;
+        }
         self.checked_at = Some(Instant::now());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -700,12 +701,76 @@ impl Model {
                 if model.update_check != check {
                     return;
                 }
-                model.update_state = match answer {
-                    Ok(Some(release)) => UpdateState::Available(release),
-                    Ok(None) => UpdateState::UpToDate,
+                model.take_answer(answer, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn take_answer(&mut self, answer: anyhow::Result<Option<Release>>, cx: &mut Context<Self>) {
+        let on_offer = match &self.update_state {
+            UpdateState::Available(release, delivery) => Some((release.version, delivery)),
+            _ => None,
+        };
+        if matches!(on_offer, Some((_, Delivery::Installing))) {
+            return;
+        }
+        match answer {
+            Ok(Some(release)) => {
+                let on_its_way = on_offer.is_some_and(|(version, delivery)| {
+                    version == release.version
+                        && matches!(delivery, Delivery::Downloading | Delivery::Ready(_))
+                });
+                if !on_its_way {
+                    tracing::info!(version = %release.version, "a newer version is out");
+                    self.deliver(release, cx);
+                }
+            }
+            Ok(None) => {
+                tracing::info!("no newer version");
+                self.update_state = UpdateState::UpToDate;
+            }
+            Err(error) => {
+                tracing::warn!("could not check for updates: {error:#}");
+                if on_offer.is_none() {
+                    self.update_state = UpdateState::Failed;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Downloads and unpacks `release` in the background where Musubi can replace itself;
+    /// elsewhere, or when that fails, it is left to be downloaded by hand.
+    fn deliver(&mut self, release: Release, cx: &mut Context<Self>) {
+        let version = release.version;
+        let Some(asset) = release.asset().cloned().filter(|_| install::possible()) else {
+            self.update_state = UpdateState::Available(release, Delivery::ByHand);
+            return;
+        };
+        self.update_state = UpdateState::Available(release, Delivery::Downloading);
+        cx.spawn(async move |this, cx| {
+            let staged = cx
+                .background_executor()
+                .spawn(async move { install::prepare(&asset) })
+                .await;
+            let _ = this.update(cx, |model, cx| {
+                let UpdateState::Available(release, delivery @ Delivery::Downloading) =
+                    &mut model.update_state
+                else {
+                    return;
+                };
+                if release.version != version {
+                    return;
+                }
+                *delivery = match staged {
+                    Ok(staged) => {
+                        tracing::info!(%version, "the update is ready to install");
+                        Delivery::Ready(staged)
+                    }
                     Err(error) => {
-                        tracing::warn!("could not check for updates: {error:#}");
-                        UpdateState::Failed
+                        tracing::warn!(%version, "could not prepare the update: {error:#}");
+                        Delivery::ByHand
                     }
                 };
                 cx.notify();
@@ -714,11 +779,61 @@ impl Model {
         .detach();
     }
 
-    /// Checks soon after Musubi starts, then every `CHECK_EVERY`, while Settings leaves
-    /// automatic checks on.
+    /// Puts the update that is ready in this Musubi's place, and opens it.
+    pub fn install_update(&mut self, cx: &mut Context<Self>) {
+        let UpdateState::Available(_, delivery @ Delivery::Ready(_)) = &mut self.update_state
+        else {
+            return;
+        };
+        let Delivery::Ready(staged) = std::mem::replace(delivery, Delivery::Installing) else {
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let placed = cx
+                .background_executor()
+                .spawn(async move { staged.put_in_place() })
+                .await;
+            let _ = this.update(cx, |model, cx| {
+                if let Err(error) = placed.and_then(|()| install::restart(cx)) {
+                    tracing::warn!("could not install the update: {error:#}");
+                    if let UpdateState::Available(_, delivery) = &mut model.update_state {
+                        *delivery = Delivery::Failed;
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The newer version the sidebar's card offers: one ready to install or to be downloaded
+    /// by hand, until its card is closed.
+    pub fn offer(&self) -> Option<(&Release, &Delivery)> {
+        match &self.update_state {
+            UpdateState::Available(release, delivery)
+                if *delivery != Delivery::Downloading
+                    && self.offer_closed != Some(release.version) =>
+            {
+                Some((release, delivery))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn close_offer(&mut self, cx: &mut Context<Self>) {
+        self.offer_closed = self.offer().map(|(release, _)| release.version);
+        cx.notify();
+    }
+
+    /// Checks soon after Musubi starts, then every `CHECK_EVERY`.
     pub fn watch_for_updates(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(FIRST_CHECK).await;
+            // Left until now: just after an update, Windows may still be closing the old one.
+            cx.background_executor()
+                .spawn(async { install::clean() })
+                .await;
             while let Ok(wait) = this.update(cx, |model, cx| model.check_if_due(cx)) {
                 cx.background_executor().timer(wait).await;
             }
@@ -726,11 +841,8 @@ impl Model {
         .detach();
     }
 
-    /// Checks when automatic checks are on and one is due; how long until the next may be.
+    /// Checks when a check is due; how long until the next may be.
     fn check_if_due(&mut self, cx: &mut Context<Self>) -> Duration {
-        if !self.prefs.updates.automatic {
-            return CHECK_EVERY;
-        }
         let due = due_in(self.checked_at, Instant::now());
         if due.is_zero() {
             self.check_for_updates(cx);
@@ -751,13 +863,14 @@ impl Model {
 
     /// A newer version waits that Settings has not shown since it was found.
     pub fn update_waiting(&self) -> bool {
-        matches!(&self.update_state, UpdateState::Available(release)
-            if self.update_seen != Some(release.version))
+        matches!(&self.update_state, UpdateState::Available(release, delivery)
+            if *delivery != Delivery::Downloading && self.update_seen != Some(release.version))
     }
 
     /// Settings is showing the version on offer, if any.
     pub fn saw_update(&mut self, cx: &mut Context<Self>) {
-        if let UpdateState::Available(release) = &self.update_state
+        if let UpdateState::Available(release, delivery) = &self.update_state
+            && *delivery != Delivery::Downloading
             && self.update_seen != Some(release.version)
         {
             self.update_seen = Some(release.version);
@@ -791,7 +904,19 @@ pub enum UpdateState {
     Idle,
     Checking,
     UpToDate,
-    Available(Release),
+    Available(Release, Delivery),
+    Failed,
+}
+
+/// How far a newer version has come.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Delivery {
+    Downloading,
+    Ready(Staged),
+    Installing,
+    /// Not for Musubi to install here: the person downloads it.
+    ByHand,
+    /// It could not be put in place, and is left to the person too.
     Failed,
 }
 

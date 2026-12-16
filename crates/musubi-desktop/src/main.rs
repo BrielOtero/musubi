@@ -15,6 +15,7 @@ mod curl;
 mod glass;
 mod i18n;
 mod icon;
+mod install;
 #[cfg(any(not(target_os = "macos"), test))]
 mod instance;
 mod keys;
@@ -64,6 +65,13 @@ fn main() {
     } else {
         let place = instance::place(path.parent().unwrap_or(&path));
         let request = (!background).then_some(instance::Request::Open);
+        #[cfg(windows)]
+        if std::env::args()
+            .skip(1)
+            .any(|arg| arg == install::AFTER_UPDATE)
+        {
+            instance::wait_for_the_last(&place);
+        }
         match instance::claim(&place, request) {
             instance::Claim::Alone(listener) => listener,
             instance::Claim::Running => {

@@ -192,16 +192,23 @@ exec "$2" "$0"
 /// Event posting can stay refused in the process that was running when access was granted, so
 /// Musubi starts afresh.
 fn relaunch(cx: &mut App) {
-    let bundle = NSBundle::mainBundle().bundlePath().to_string();
-    match Command::new("/bin/sh")
-        .args(["-c", OPEN_AFTER, &bundle])
-        .arg(std::process::id().to_string())
-        .arg("/usr/bin/open")
-        .spawn()
-    {
-        Ok(_) => cx.quit(),
+    match open_after_quitting(|_| {}) {
+        Ok(()) => cx.quit(),
         Err(error) => tracing::warn!(%error, "could not restart Musubi; quit it and open it again"),
     }
+}
+
+/// Opens the app at this one's path once this process ends. `open` hands it this process's
+/// environment, after `change`.
+pub fn open_after_quitting(change: impl FnOnce(&mut Command)) -> std::io::Result<()> {
+    let bundle = NSBundle::mainBundle().bundlePath().to_string();
+    let mut opener = Command::new("/bin/sh");
+    opener
+        .args(["-c", OPEN_AFTER, &bundle])
+        .arg(std::process::id().to_string())
+        .arg("/usr/bin/open");
+    change(&mut opener);
+    opener.spawn().map(drop)
 }
 
 fn open_settings() {

@@ -19,7 +19,12 @@ use serde_json::{Value, json};
 use super::{
     Kind, Mode, MusubiWindow, Overlay, Page, Section, Slot, reporting::Reporting, settings::Tab,
 };
-use crate::{i18n::Language, model::Model};
+use crate::{
+    i18n::Language,
+    install::Staged,
+    model::{Delivery, Model, UpdateState},
+    update::{Release, Version},
+};
 
 /// The mice answer from threads of their own, in real time.
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -80,7 +85,8 @@ impl Bench {
             .expect("a window")
         });
         let view = window.root(&mut app).expect("its view");
-        let cx = VisualTestContext::from_window(window.into(), &app);
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.update(|window, _| window.activate_window());
         let mut bench = Self {
             cx,
             app,
@@ -296,6 +302,43 @@ fn on_home_the_mouse_in_hand_keeps_its_words_out_of_the_next() {
             .count();
         assert_eq!(shown, beside, "at {size:?}");
     }
+}
+
+#[test]
+fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let offer = |bench: &mut Bench, version: &str, delivery: Delivery| {
+        let release = Release {
+            version: Version::parse(version).expect("a version"),
+            ..Release::default()
+        };
+        bench.model.update(&mut bench.cx, |model, cx| {
+            model.update_state = UpdateState::Available(release, delivery);
+            cx.notify();
+        });
+        bench.rest();
+    };
+    offer(&mut bench, "9.0.0", Delivery::Downloading);
+    assert!(bench.find("offer-card").is_none(), "still downloading");
+
+    offer(&mut bench, "9.0.0", Delivery::Ready(Staged::default()));
+    bench.assert_inside("offer-install", SMALLEST, "the smallest window");
+    // Nothing is unpacked behind it, so it cannot go in and is left to be downloaded.
+    bench.click("offer-install");
+    bench.wait("the installation to give up", |bench| {
+        bench.find("offer-download").is_some()
+    });
+    assert!(bench.find("offer-install").is_none());
+
+    bench.click("offer-close");
+    bench.cx.executor().advance_clock(Duration::from_secs(1));
+    bench.wait("the card to leave", |bench| {
+        bench.find("offer-card").is_none()
+    });
+    offer(&mut bench, "9.0.0", Delivery::ByHand);
+    assert!(bench.find("offer-card").is_none(), "the same version");
+    offer(&mut bench, "9.0.1", Delivery::ByHand);
+    assert!(bench.find("offer-card").is_some(), "a newer one");
 }
 
 #[test]
