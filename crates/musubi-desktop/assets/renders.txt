@@ -1,0 +1,29 @@
+# The vendor renders Musubi shows, which are not ours to redistribute: the app downloads
+# them into the user's cache (`renders`) and scripts/sync-assets.sh into the git-ignored
+# folder the macOS bundle copies. Both refuse a file whose sha256 differs from its pin here.
+#
+# The ProArt's three views are ASUS's eStore gallery files its dots were measured on; each
+# Logitech mouse's buttons render and markers come from a public mirror of Logitech's device
+# depots: Options+ depots for the MX mice, G HUB depots, black from above, for the G203s.
+# signature_m650 stands in for any other Logitech mouse.
+#
+# folder file url sha256
+asus_proart_md301 top.png https://estore.asus.com/media/catalog/product/0/f/0fd78aace8eebe08de35527184243c4e.png b10112fd6cc21cdeb3b8b8e76dc10577a7d1fa000d8919b96f894e6f46832292
+asus_proart_md301 angled.png https://estore.asus.com/media/catalog/product/f/3/f3fd7bccb69c613891c626b5c6b484e7.png de69a3bd0111f3bf37d87ebcdc55722d65dd0653bb2bad488f59da212df390fd
+asus_proart_md301 side.png https://estore.asus.com/media/catalog/product/e/6/e6dd62ad28baa81b8fecdad90c0ea202.png 5a217ae98843b88cd4ce2dc9143540ab98e9d0843ceb07480a1225a37c2f33ee
+mx_master side_core.png https://assets.openlogi.org/v1/devices/mx_master/side_core.png dcbaabe8496ec6fc1e18b079d5bc415c0ed01fc3da63b299c442a1bc550ddaef
+mx_master core_metadata.json https://assets.openlogi.org/v1/devices/mx_master/core_metadata.json 68daf535d1f35a32e325c6a5e090a01af1fe0a6e37112555e7d673be5936f87d
+mx_master_2s side_core.png https://assets.openlogi.org/v1/devices/mx_master_2s/side_core.png bc4db748ed05958a86f844e0c79d782e67ddb47fa51f0c585f734de242e97490
+mx_master_2s core_metadata.json https://assets.openlogi.org/v1/devices/mx_master_2s/core_metadata.json d5a5b81429818ff5fe84f8639304887f9ecf79e9901a0c1f926b3d60219d9eda
+mx_master_3 side_core.png https://assets.openlogi.org/v1/devices/mx_master_3/side_core.png 038839c9685de498a77fedae1f20c7c3eabc00c0534a6e6c74e817271467b7fe
+mx_master_3 core_metadata.json https://assets.openlogi.org/v1/devices/mx_master_3/core_metadata.json 59081d99206fdb467d4b5806016d821e27887c814b04544d3f84f2aa49eb1c0a
+mx_master_3s side_core.png https://assets.openlogi.org/v1/devices/mx_master_3s/side_core.png 313e60546908ec9712814be8e56a81d613d1ed3c3f87b024e6b9e635c5f72eb7
+mx_master_3s core_metadata.json https://assets.openlogi.org/v1/devices/mx_master_3s/core_metadata.json a550a5c3cb9ae0a35a4cc23550f262b8213fbdca61f013c177f7a76b42a30a82
+mx_master_4 side_core.png https://assets.openlogi.org/v1/devices/mx_master_4/side_core.png 7426a1c557f7e4e8cdab147b47d8f16421f40601fbbfe8a28438c6cb99616ba4
+mx_master_4 core_metadata.json https://assets.openlogi.org/v1/devices/mx_master_4/core_metadata.json e429a0791fed04d12d591a46e82ee6544cd144bc283ff96af02ad1805140cf60
+signature_m650 side_core.png https://assets.openlogi.org/v1/devices/signature_m650/side_core.png 34a804dc43ce7e5750a93483ade5f3331f486a7980fbcf405c177cbb8f79679f
+signature_m650 core_metadata.json https://assets.openlogi.org/v1/devices/signature_m650/core_metadata.json f8c17d6db026bf6ec1df60cfc6cf5c05bde73e19b01ba3100bf1c3fcdcfea5ec
+g203 front_black.png https://assets.openlogi.org/v1/devices/g203/front_black.png df5fc85628342461c7d391d88218254d73bf51ac43fcc6802c23272d338cdfec
+g203 metadata.json https://assets.openlogi.org/v1/devices/g203/metadata.json d80910260aae274020bb638e2a5dd32f54a5714f8a4441c753ae3034fe9518f3
+g203_lightsync front_black.png https://assets.openlogi.org/v1/devices/g203_lightsync/front_black.png df5fc85628342461c7d391d88218254d73bf51ac43fcc6802c23272d338cdfec
+g203_lightsync metadata.json https://assets.openlogi.org/v1/devices/g203_lightsync/metadata.json 91ed5de18d16c6834b1d5fb5b96e687c1676dcde7968570e42bc18badcb6e2de

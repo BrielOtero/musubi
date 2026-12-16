@@ -1,0 +1,131 @@
+//! A state to open the window in, so each view can be checked by its screenshot without
+//! touching the saved preferences. Debug builds only: `MUSUBI_SCENE` holds `key=value`
+//! pairs joined by commas, such as `control=Back,open=palette:down,look=kde,theme=light`.
+//!
+//! `mouse=G203` picks the first mouse so named, once it connects (`just hardware` connects them
+//! all), and `open=memory` asks to change its memory.
+//!
+//! Settings: `open=settings` opens its window as well, at `section=general|appearance|
+//! shortcuts|permissions|about`, with `menu=style|language` dropped open. `access=allowed|denied|
+//! dry-run` sets what the sidebar's foot and Permissions say about pressing keys.
+//!
+//! Updates: `update=idle|checking|uptodate|available|failed` sets the check's state in About
+//! and updates, and `available` puts the dot on the sidebar's Settings; `updated=<version>`
+//! plays the opening after an update from that version; `open=whatsnew` opens What's new for
+//! the version running, rolling from `updated` when given, and `open=whatsnew-available` for
+//! one on offer; `at=<ms>` holds those moments that far in, for a still.
+//!
+//! `size=960x620` opens the window at that size. `close=main` closes it after a second and
+//! opens it again two seconds later, once per run. `cycle=N` closes and reopens it N times, in
+//! release builds too (`cycle`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use musubi_core::Direction;
+
+use super::{Mode, Slot};
+use crate::{
+    model::UpdateState,
+    prefs::{Prefs, Style, Theme},
+    update::{self, Release, Version},
+};
+
+pub(super) fn get(key: &str) -> Option<String> {
+    let scene = std::env::var("MUSUBI_SCENE").ok()?;
+    scene.split(',').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name.trim() == key).then(|| value.trim().to_owned())
+    })
+}
+
+/// Set once the sidebar is shown or hidden by hand, so `sidebar=` stops holding it.
+static SIDEBAR_BY_HAND: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn sidebar_by_hand() {
+    SIDEBAR_BY_HAND.store(true, Ordering::Relaxed);
+}
+
+/// The saved preferences with the scene's look, theme and `sidebar=hidden|shown` over them.
+pub(super) fn prefs(mut prefs: Prefs) -> Prefs {
+    match get("look").as_deref() {
+        Some("mac") => prefs.style = Style::Mac,
+        Some("windows") => prefs.style = Style::Windows,
+        Some("kde") => prefs.style = Style::Kde,
+        Some("gnome") => prefs.style = Style::Gnome,
+        _ => {}
+    }
+    match get("theme").as_deref() {
+        Some("light") => prefs.theme = Theme::Light,
+        Some("dark") => prefs.theme = Theme::Dark,
+        _ => {}
+    }
+    match get("sidebar").as_deref() {
+        _ if SIDEBAR_BY_HAND.load(Ordering::Relaxed) => {}
+        Some("hidden") => prefs.sidebar = false,
+        Some("shown") => prefs.sidebar = true,
+        _ => {}
+    }
+    prefs
+}
+
+/// True the first time only: a window opened again must not close again.
+pub(super) fn first_close() -> bool {
+    static CLOSED: AtomicBool = AtomicBool::new(false);
+    !CLOSED.swap(true, Ordering::Relaxed)
+}
+
+/// Whether Musubi may press keys and whether this is a dry run, as `access=` sets them.
+pub(super) fn access() -> Option<(bool, bool)> {
+    match get("access").as_deref()? {
+        "allowed" => Some((true, false)),
+        "denied" => Some((false, false)),
+        "dry-run" => Some((true, true)),
+        _ => None,
+    }
+}
+
+/// The mode `modes=gestures` shows the chosen control in; of several joined by `+`, the last.
+pub(super) fn mode(name: &str) -> Option<Mode> {
+    match name {
+        "default" => Some(Mode::Default),
+        "action" => Some(Mode::Action),
+        "gestures" => Some(Mode::Gestures),
+        _ => None,
+    }
+}
+
+/// The slot `palette:<slot>` or `feel:<slot>` names, or `None` for the control's one action.
+pub(super) fn slot(open: &str) -> Option<Slot> {
+    match open.split_once(':')?.1 {
+        "tap" => Some(Slot::Tap),
+        "up" => Some(Slot::Swipe(Direction::Up)),
+        "down" => Some(Slot::Swipe(Direction::Down)),
+        "left" => Some(Slot::Swipe(Direction::Left)),
+        "right" => Some(Slot::Swipe(Direction::Right)),
+        _ => None,
+    }
+}
+
+/// A release to offer, with the release notes' highlights as its feed's.
+pub(super) fn release() -> Release {
+    Release {
+        version: Version::parse("0.2.0").expect("a version"),
+        notes_url: "https://github.com/musubi-industries/musubi/releases/tag/v0.2.0".into(),
+        highlights: update::running_highlights()
+            .into_iter()
+            .map(|highlight| highlight.title.to_string())
+            .collect(),
+        assets: Default::default(),
+    }
+}
+
+pub(super) fn update_state(name: &str) -> Option<UpdateState> {
+    Some(match name {
+        "idle" => UpdateState::Idle,
+        "checking" => UpdateState::Checking,
+        "uptodate" => UpdateState::UpToDate,
+        "available" => UpdateState::Available(release()),
+        "failed" => UpdateState::Failed,
+        _ => return None,
+    })
+}

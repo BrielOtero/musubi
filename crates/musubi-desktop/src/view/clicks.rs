@@ -1,0 +1,643 @@
+//! The window drawn and clicked without a screen, with every supported mouse simulated: each
+//! page draws for each mouse, and what a click changes is read back from the settings file
+//! or the mouse. Text has no real font here, so its width is a stand-in.
+
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext, WindowBounds, WindowOptions, point, px, size,
+};
+use musubi_agent::Event;
+use musubi_core::{Config, store};
+use serde_json::{Value, json};
+
+use super::{
+    Kind, Mode, MusubiWindow, Overlay, Page, Section, Slot, reporting::Reporting, settings::Tab,
+};
+use crate::{i18n::Language, model::Model};
+
+/// The mice answer from threads of their own, in real time.
+const PATIENCE: Duration = Duration::from_secs(15);
+const SMALLEST: (f32, f32) = (super::MIN_WIDTH, super::MIN_HEIGHT);
+const OPENING: (f32, f32) = (1360.0, 800.0);
+/// Tall enough for the whole of the Customize… sheet, which scrolls in a smaller one.
+const ROOMY: (f32, f32) = (1360.0, 1200.0);
+const MD301: &str = "ASUS:ProArt Mouse MD301";
+const MX_3S: &str = "Logitech:MX Master 3S";
+const G203: &str = "Logitech:G203 Prodigy Gaming Mouse";
+const GESTURE: &str = "8";
+const DPI: &str = "1024";
+
+struct Bench {
+    cx: VisualTestContext,
+    app: TestAppContext,
+    view: Entity<MusubiWindow>,
+    model: Entity<Model>,
+    events: Receiver<Event>,
+    folder: PathBuf,
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        self.app.quit();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Bench {
+    fn new(kind: Kind, (width, height): (f32, f32), config: &Value) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "musubi-clicks-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = folder.join("config.json");
+        let config: Config = serde_json::from_value(config.clone()).expect("a configuration");
+        store::save(&path, &config).expect("saved");
+        let (sender, events) = mpsc::channel();
+        let agent = musubi_agent::spawn_simulated(config.clone(), move |event| {
+            let _ = sender.send(event);
+        });
+        let mut app = TestAppContext::single();
+        let model = app.new(|_| Model::new(config, path, agent, true, true));
+        let shown = model.clone();
+        let window = app.update(|cx| {
+            let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            };
+            cx.open_window(options, |window, cx| {
+                cx.new(|cx| MusubiWindow::new(shown, kind, window, cx))
+            })
+            .expect("a window")
+        });
+        let view = window.root(&mut app).expect("its view");
+        let cx = VisualTestContext::from_window(window.into(), &app);
+        let mut bench = Self {
+            cx,
+            app,
+            view,
+            model,
+            events,
+            folder,
+        };
+        bench.wait("every mouse to connect and be read", |bench| {
+            bench.model.read_with(&bench.cx, |model, _| {
+                model.devices.len() == 10
+                    && model.devices.iter().all(|entry| {
+                        entry.connected
+                            && (entry.info.id == musubi_devices::ANY_MOUSE
+                                || entry.mouse.settings.is_some())
+                    })
+            })
+        });
+        bench
+    }
+
+    /// Hands the window what the mice said, and draws.
+    fn turn(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.model
+                .update(&mut self.cx, |model, cx| model.apply(event, cx));
+        }
+        self.view.update(&mut self.cx, |_, cx| cx.notify());
+        self.cx.run_until_parked();
+    }
+
+    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let started = Instant::now();
+        loop {
+            self.turn();
+            if done(self) {
+                return;
+            }
+            assert!(started.elapsed() < PATIENCE, "waited for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Draws until nothing moves, so what is found is where it will stay.
+    fn rest(&mut self) {
+        self.wait("the window to rest", |bench| {
+            bench
+                .view
+                .read_with(&bench.cx, |view, _| !view.motions.borrow().is_busy())
+        });
+    }
+
+    fn show(&mut self, change: impl FnOnce(&mut MusubiWindow, &mut gpui::Context<MusubiWindow>)) {
+        self.view.update(&mut self.cx, change);
+        self.turn();
+    }
+
+    fn find(&mut self, name: &str) -> Option<Bounds<Pixels>> {
+        // `debug_bounds` takes a name for the whole program's life.
+        self.cx.debug_bounds(String::from(name).leak())
+    }
+
+    fn click(&mut self, name: &str) {
+        self.rest();
+        let at = self
+            .find(name)
+            .unwrap_or_else(|| panic!("no {name} to click"));
+        self.cx.simulate_click(at.center(), Modifiers::none());
+        self.turn();
+    }
+
+    /// Nothing of `name` lies outside the window, where it could not be clicked.
+    fn assert_inside(&mut self, name: &str, (width, height): (f32, f32), when: &str) {
+        self.rest();
+        let at = self
+            .find(name)
+            .unwrap_or_else(|| panic!("no {name}: {when}"));
+        assert!(
+            at.left() >= px(0.0)
+                && at.top() >= px(0.0)
+                && at.right() <= px(width)
+                && at.bottom() <= px(height),
+            "{name} is cut at {at:?}: {when}"
+        );
+    }
+
+    /// The Buttons page of `device`, on `control`.
+    fn open(&mut self, device: &str, control: &str) {
+        self.show(|view, cx| {
+            view.model.update(cx, |model, cx| {
+                let index = model
+                    .devices
+                    .iter()
+                    .position(|entry| entry.info.id == device)
+                    .expect("that mouse");
+                model.select(index, cx);
+            });
+            view.page = Page::Mouse;
+            view.tab = Tab::Buttons;
+        });
+        self.show(|view, cx| {
+            let index = view
+                .controls(cx)
+                .iter()
+                .position(|found| found.spot.name == control)
+                .expect("that control");
+            view.select(index, cx);
+        });
+        self.rest();
+    }
+
+    fn feel(&mut self) {
+        self.show(|view, cx| view.set_overlay(Overlay::Feel, cx));
+        self.rest();
+    }
+
+    /// What the settings file holds for a control.
+    fn saved(&self, device: &str, bit: &str) -> Value {
+        let text = std::fs::read_to_string(self.folder.join("config.json")).expect("the file");
+        let config: Value = serde_json::from_str(&text).expect("JSON");
+        config["devices"][device][bit].clone()
+    }
+
+    fn written(&self, device: &str) -> bool {
+        self.model.read_with(&self.cx, |model, _| {
+            model
+                .devices
+                .iter()
+                .any(|entry| entry.info.id == device && entry.info.memory.written != 0)
+        })
+    }
+}
+
+fn nothing_set() -> Value {
+    json!({"version": 1, "devices": {}})
+}
+
+fn with(device: &str, bit: &str, gesture: &Value) -> Value {
+    json!({"version": 1, "devices": {device: {bit: {"gesture": gesture}}}})
+}
+
+fn volume() -> Value {
+    json!({
+        "up": {"consumer": 233},
+        "down": {"consumer": 234},
+        "left": {"consumer": 182},
+    })
+}
+
+/// Everything the window can show of each mouse, at both ends of its sizes and in the
+/// language with the longest words.
+#[test]
+fn every_page_draws_for_every_mouse() {
+    for (size, language) in [(OPENING, "en-US"), (SMALLEST, "es")] {
+        let mut bench = Bench::new(Kind::Main, size, &nothing_set());
+        bench.model.update(&mut bench.cx, |model, cx| {
+            let mut prefs = model.prefs;
+            prefs.language = Language::from_tag(language);
+            model.set_prefs(prefs, cx);
+        });
+        for index in 0..10 {
+            bench.show(|view, cx| {
+                view.model.update(cx, |model, cx| model.select(index, cx));
+                view.page = Page::Home;
+            });
+            for tab in Tab::ALL {
+                bench.show(|view, _| {
+                    view.page = Page::Mouse;
+                    view.tab = tab;
+                });
+            }
+            bench.show(|view, _| view.tab = Tab::Buttons);
+            let count = bench
+                .view
+                .read_with(&bench.cx, |view, cx| view.spots(cx).len());
+            assert!(count > 0, "mouse {index} shows its buttons");
+            for control in 0..count {
+                bench.show(|view, cx| view.select(control, cx));
+                for mode in [Mode::Action, Mode::Gestures] {
+                    bench.show(|view, _| view.pending_mode = Some(mode));
+                }
+            }
+            bench.show(|view, cx| view.open_palette(Some(Slot::Tap), cx));
+            bench.show(|view, cx| view.close_palette(cx));
+        }
+        bench.show(|view, cx| {
+            view.open_all_mice(cx);
+            view.page = Page::AllMice;
+        });
+        for (overlay, way_out) in [
+            (Overlay::Feel, "done"),
+            (Overlay::AddDevice, "done"),
+            (Overlay::MouseMemory(Mode::Gestures), "memory-allow"),
+        ] {
+            bench.show(|view, cx| view.set_overlay(overlay, cx));
+            bench.assert_inside(way_out, size, &format!("{overlay:?} at {size:?}"));
+        }
+    }
+}
+
+#[test]
+fn on_home_the_mouse_in_hand_keeps_its_words_out_of_the_next() {
+    for (size, beside) in [(OPENING, 3), (SMALLEST, 1)] {
+        let mut bench = Bench::new(Kind::Main, size, &nothing_set());
+        bench.show(|view, _| view.page = Page::Home);
+        bench.rest();
+        let words = bench.find("in-hand-text").expect("what its buttons do");
+        let next = bench.find("beside-1").expect("the mouse beside it");
+        assert!(words.right() <= next.left(), "{words:?} runs into {next:?}");
+        assert!(words.size.width > px(100.0), "squeezed to {words:?}");
+        let shown = (1..10)
+            .filter(|index| bench.find(&format!("beside-{index}")).is_some())
+            .count();
+        assert_eq!(shown, beside, "at {size:?}");
+    }
+}
+
+#[test]
+fn every_section_of_settings_draws() {
+    for section in Section::SHOWN {
+        let mut bench = Bench::new(
+            Kind::Settings(*section),
+            super::SETTINGS_LEAST,
+            &nothing_set(),
+        );
+        bench.rest();
+    }
+}
+
+#[test]
+fn the_joystick_holds_every_direction_that_goes_on_and_lets_them_go() {
+    let mut bench = Bench::new(Kind::Main, OPENING, &with(MX_3S, GESTURE, &volume()));
+    bench.open(MX_3S, "Gesture");
+    bench.feel();
+    bench.click("joystick");
+    let saved = bench.saved(MX_3S, GESTURE);
+    assert_eq!(saved["gesture"]["up"]["hold"], json!(true));
+    assert_eq!(saved["gesture"]["down"]["hold"], json!(true));
+    assert!(
+        saved["gesture"]["left"].get("hold").is_none(),
+        "skipping tracks over and over is no joystick: {saved}"
+    );
+    bench.click("diagonals");
+    assert_eq!(
+        bench.saved(MX_3S, GESTURE)["gesture"]["diagonals"],
+        json!(true)
+    );
+    bench.click("diagonals");
+    bench.click("joystick");
+    assert_eq!(
+        bench.saved(MX_3S, GESTURE)["gesture"],
+        volume(),
+        "as it was"
+    );
+}
+
+#[test]
+fn sensitivity_is_set_for_all_or_for_each_side_and_the_other_does_nothing() {
+    let mut bench = Bench::new(Kind::Main, OPENING, &with(MX_3S, GESTURE, &volume()));
+    bench.open(MX_3S, "Gesture");
+    bench.feel();
+    let up = "step-0-more";
+    bench.click(up);
+    assert_eq!(
+        bench.saved(MX_3S, GESTURE)["gesture"],
+        volume(),
+        "a side is off while one serves them all"
+    );
+    bench.click("step-all-more");
+    assert_eq!(bench.saved(MX_3S, GESTURE)["gesture"]["step"], json!(40));
+    bench.click("same-sensitivity");
+    bench.click(up);
+    let saved = bench.saved(MX_3S, GESTURE);
+    assert_eq!(saved["gesture"]["steps"]["up"], json!(20));
+    assert_eq!(saved["gesture"]["steps"]["down"], json!(40));
+    bench.click("step-all-less");
+    assert_eq!(bench.saved(MX_3S, GESTURE), saved, "and now the shared one");
+    bench.click("same-sensitivity");
+    assert!(
+        bench.saved(MX_3S, GESTURE)["gesture"]
+            .get("steps")
+            .is_none()
+    );
+    bench.click("same-sensitivity");
+    assert_eq!(bench.saved(MX_3S, GESTURE), saved, "each side's is kept");
+}
+
+#[test]
+fn what_leaves_a_gesture_on_is_saved() {
+    let mut bench = Bench::new(Kind::Main, ROOMY, &with(MX_3S, GESTURE, &volume()));
+    bench.open(MX_3S, "Gesture");
+    bench.feel();
+    for (choice, latch) in [("latch-1", "tap"), ("latch-2", "long-press")] {
+        bench.click(choice);
+        assert_eq!(
+            bench.saved(MX_3S, GESTURE)["gesture"]["latch"],
+            json!(latch)
+        );
+    }
+    bench.click("latch-0");
+    assert_eq!(bench.saved(MX_3S, GESTURE)["gesture"], volume());
+}
+
+#[test]
+fn one_direction_is_held_from_its_own_options() {
+    let mut bench = Bench::new(Kind::Main, OPENING, &with(MX_3S, GESTURE, &volume()));
+    bench.open(MX_3S, "Gesture");
+    bench.show(|view, cx| {
+        view.open_palette(Some(Slot::Swipe(musubi_core::Direction::Up)), cx);
+    });
+    bench.click("hold");
+    let saved = bench.saved(MX_3S, GESTURE);
+    assert_eq!(saved["gesture"]["up"]["hold"], json!(true));
+    assert!(saved["gesture"]["down"].get("hold").is_none(), "{saved}");
+}
+
+/// From the question to the mouse's own memory and back, through the agent.
+#[test]
+fn a_mouses_memory_changes_only_once_agreed_and_is_given_back() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    bench.open(G203, "DPI");
+    bench.click("mode-2");
+    bench.assert_inside("memory-cancel", SMALLEST, "asked first");
+    bench.click("memory-cancel");
+    bench.rest();
+    assert!(!bench.written(G203));
+    assert_eq!(bench.saved(G203, DPI), Value::Null);
+
+    bench.click("mode-2");
+    bench.click("memory-allow");
+    bench.rest();
+    assert!(
+        !bench.written(G203),
+        "agreed, and still nothing to write for"
+    );
+    bench.click("preset-1");
+    bench.wait("the mouse to be written", |bench| bench.written(G203));
+    assert!(bench.saved(G203, DPI).get("gesture").is_some());
+    bench.assert_inside("restore-mouse", SMALLEST, "the way back shows");
+    bench.assert_inside("memory-warning", SMALLEST, "all of what it says");
+    bench.click("restore-mouse");
+    bench.wait("the mouse to be given back", |bench| !bench.written(G203));
+    assert_eq!(bench.saved(G203, DPI), Value::Null);
+}
+
+#[test]
+fn a_settings_file_that_could_not_be_read_is_kept_by_the_first_change() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let file = bench.folder.join("config.json");
+    let kept = bench.folder.join("config.broken.json");
+    std::fs::write(&file, "{ broken").expect("broken");
+    bench
+        .model
+        .update(&mut bench.cx, |model, _| model.config_unreadable = true);
+    bench.open(MX_3S, "Gesture");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ broken");
+
+    bench.click("mode-2");
+    bench.click("preset-1");
+    bench.rest();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ broken");
+    assert!(bench.saved(MX_3S, GESTURE).get("gesture").is_some());
+    assert!(store::load(&file).is_ok());
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_kept_is_never_written_over() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    // A file where the folder was, so nothing in it can be moved or written.
+    std::fs::remove_dir_all(&bench.folder).expect("removed");
+    std::fs::write(&bench.folder, "in the way").expect("blocked");
+    bench
+        .model
+        .update(&mut bench.cx, |model, _| model.config_unreadable = true);
+    bench.open(MX_3S, "Gesture");
+    bench.click("mode-2");
+    bench.click("preset-1");
+    bench.rest();
+    bench.model.read_with(&bench.cx, |model, _| {
+        assert!(model.save_error.is_some(), "the window says so");
+        assert!(model.config_unreadable, "and the next change tries again");
+    });
+    std::fs::remove_file(&bench.folder).expect("removed");
+}
+
+#[test]
+fn a_broken_settings_file_deleted_meanwhile_does_not_stop_saving() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    std::fs::remove_file(bench.folder.join("config.json")).expect("removed");
+    bench
+        .model
+        .update(&mut bench.cx, |model, _| model.config_unreadable = true);
+    bench.open(MX_3S, "Gesture");
+    bench.click("mode-2");
+    bench.click("preset-1");
+    bench.rest();
+    assert!(bench.saved(MX_3S, GESTURE).get("gesture").is_some());
+    bench.model.read_with(&bench.cx, |model, _| {
+        assert!(model.save_error.is_none() && model.config_kept.is_none());
+    });
+}
+
+#[test]
+fn an_appearance_file_that_could_not_be_read_is_kept_by_the_next_choice() {
+    let mut bench = Bench::new(
+        Kind::Settings(Section::General),
+        super::SETTINGS_SIZE,
+        &nothing_set(),
+    );
+    let file = bench.folder.join("appearance.json");
+    std::fs::write(&file, "{ broken").expect("broken");
+    bench
+        .model
+        .update(&mut bench.cx, |model, _| model.prefs_unreadable = true);
+    bench.click("download-pictures");
+    let kept = std::fs::read_to_string(bench.folder.join("appearance.broken.json"));
+    assert_eq!(kept.expect("kept"), "{ broken");
+    let saved = std::fs::read_to_string(&file).expect("saved");
+    assert!(serde_json::from_str::<Value>(&saved).is_ok(), "{saved}");
+}
+
+#[test]
+fn a_slider_dragged_over_another_moves_only_itself() {
+    let mut config = nothing_set();
+    config["scrolling"] = json!({ "smoothVertical": true });
+    let mut bench = Bench::new(Kind::Main, OPENING, &config);
+    bench.show(|view, _| view.page = Page::AllMice);
+    bench.rest();
+    let step = bench.find("step").expect("the step's slider");
+    let gain = bench.find("gain").expect("the speed's slider");
+    let feel = |bench: &Bench| {
+        bench
+            .model
+            .read_with(&bench.cx, |model, _| model.scrolling().feel)
+    };
+    let before = feel(&bench);
+    let left = Some(MouseButton::Left);
+    let none = Modifiers::none();
+    bench
+        .cx
+        .simulate_mouse_down(step.center(), MouseButton::Left, none);
+    let pressed = feel(&bench);
+    assert_ne!(pressed.step, before.step, "it goes where it is pressed");
+    bench.cx.simulate_mouse_move(gain.center(), left, none);
+    bench
+        .cx
+        .simulate_mouse_up(gain.center(), MouseButton::Left, none);
+    assert_eq!(feel(&bench).gain, before.gain, "only crossed");
+    assert_eq!(feel(&bench).step, pressed.step);
+
+    bench.cx.simulate_mouse_move(step.center(), left, none);
+    assert_eq!(
+        feel(&bench).step,
+        pressed.step,
+        "a drag from elsewhere moves nothing"
+    );
+}
+
+#[test]
+fn two_presets_nudged_at_once_are_both_sent_and_a_pick_wins() {
+    let mut bench = Bench::new(Kind::Main, OPENING, &nothing_set());
+    bench.open(MD301, "DPI");
+    let presets = |bench: &Bench| {
+        bench.model.read_with(&bench.cx, |model, _| {
+            let mouse = &model.entry().mouse;
+            mouse.settings.as_ref().expect("read").dpi_presets.clone()
+        })
+    };
+    bench.show(|view, cx| {
+        view.nudge_dpi(0, 1250, cx);
+        view.nudge_dpi(1, 1650, cx);
+        view.nudge_dpi(2, 2450, cx);
+        view.pick_dpi(2, 3200, cx);
+    });
+    bench
+        .cx
+        .executor()
+        .advance_clock(super::settings::DPI_SETTLE);
+    bench.wait("every preset to be written", |bench| {
+        presets(bench) == [1250, 1650, 3200]
+    });
+}
+
+#[test]
+fn a_nudge_goes_to_the_mouse_it_was_made_on() {
+    let mut bench = Bench::new(Kind::Main, OPENING, &nothing_set());
+    bench.open(MD301, "DPI");
+    bench.show(|view, cx| view.nudge_dpi(0, 1250, cx));
+    bench.open(MX_3S, "Gesture");
+    bench
+        .cx
+        .executor()
+        .advance_clock(super::settings::DPI_SETTLE);
+    bench.wait("the first mouse to be written", |bench| {
+        bench.model.read_with(&bench.cx, |model, _| {
+            let entry = model.devices.iter().find(|entry| entry.info.id == MD301);
+            let settings = entry.and_then(|entry| entry.mouse.settings.as_ref());
+            settings.is_some_and(|settings| settings.dpi_presets[0] == 1250)
+        })
+    });
+}
+
+/// The app's own icon is no file of this repository's, so macOS's Calendar stands for any.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_apps_icon_loads_after_the_frame_that_asked_for_it() {
+    const CALENDAR: &str = "/System/Applications/Calendar.app/Contents/MacOS/Calendar";
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let icon = |bench: &Bench| {
+        bench
+            .view
+            .read_with(&bench.cx, |view, _| view.app_icon(CALENDAR))
+    };
+    assert!(icon(&bench).is_none(), "drawing does not wait for it");
+    bench.wait("the icon", |bench| icon(bench).is_some());
+}
+
+#[test]
+fn restoring_the_mice_gives_back_every_one() {
+    let mut config = with(G203, DPI, &volume());
+    config["mouse_memory"] = json!([G203]);
+    let mut bench = Bench::new(
+        Kind::Settings(Section::General),
+        super::SETTINGS_SIZE,
+        &config,
+    );
+    bench.wait("the mouse to be written", |bench| bench.written(G203));
+    bench.click("restore-mice");
+    bench.wait("the mouse to be given back", |bench| !bench.written(G203));
+    assert_eq!(bench.saved(G203, DPI), Value::Null);
+    assert_eq!(bench.saved(MD301, DPI), Value::Null);
+}
+
+/// The report is only as useful as what the person can send, so it is copied whole.
+#[test]
+fn a_report_fits_the_smallest_window_and_is_copied_whole() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let heard = vec![
+        (
+            Duration::from_millis(1_500),
+            "mouse button 9 down".to_owned()
+        );
+        40
+    ];
+    bench.show(|view, cx| {
+        view.reporting = Some(Reporting::of("- A Mouse (1a2c:0e24)", heard));
+        view.set_overlay(Overlay::Report, cx);
+    });
+    for button in ["report-close", "report-copy", "report-issue"] {
+        bench.assert_inside(button, SMALLEST, "the report");
+    }
+    bench.click("report-copy");
+    let copied = bench
+        .app
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("copied");
+    assert!(copied.contains("1a2c:0e24"), "{copied}");
+    assert_eq!(copied.matches("- 1.5 s, mouse button 9 down").count(), 40);
+}
