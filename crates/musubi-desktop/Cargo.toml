@@ -1,0 +1,161 @@
+[package]
+name = "musubi-desktop"
+description = "Musubi's window: the mouse and its assignments, on Liquid Glass on macOS and Mica on Windows."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "musubi"
+path = "src/main.rs"
+
+[dependencies]
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+png = "0.18"
+musubi-agent.workspace = true
+musubi-core.workspace = true
+musubi-devices.workspace = true
+musubi-platform.workspace = true
+futures = "0.3"
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# GPUI's pre-release crates, pinned since their API still moves, at a pair another GPUI app
+# has shipped with.
+gpui = { package = "gpui-pre", version = "=0.3.9" }
+# Shaders compile when the app starts: building them needs the Metal compiler from full Xcode.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", features = ["font-kit", "runtime_shaders"] }
+sys-locale = "0.3.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "libc",
+  "NSAccessibility",
+  "NSBox",
+  "NSButton",
+  "NSColor",
+  "NSColorSpace",
+  "NSAppearance",
+  "NSControl",
+  "NSCursor",
+  "NSDragging",
+  "NSDraggingItem",
+  "NSDraggingSession",
+  "NSEvent",
+  "NSFont",
+  "NSGlassEffectView",
+  "NSGraphics",
+  "NSImage",
+  "NSImageView",
+  "NSPanel",
+  "NSPasteboard",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSScreen",
+  "NSText",
+  "NSTextField",
+  "NSView",
+  "NSVisualEffectView",
+  "NSWindow",
+  "NSWorkspace",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSBundle",
+  "NSDictionary",
+  "NSGeometry",
+  "NSObject",
+  "NSProcessInfo",
+  "NSString",
+  "NSURL",
+  "NSValue",
+] }
+raw-window-handle = "0.6"
+
+# Handing the mice back when a signal stops Musubi (`terminate`), and macOS's own calls.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Opening Musubi at login, from the Run key, and letting a second launch bring the running
+# Musubi's window forward.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Registry",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The menu-bar or tray icon. GTK is only how Linux shows it.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = { version = "0.24", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Without a display backend the toolkit runs headless on Linux: no window at all.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", features = ["wayland", "x11"] }
+tray-icon = { version = "0.24", default-features = false, features = ["gtk"] }
+# To see the tray's library is there before the tray loads it, and fails without.
+libloading = "0.7"
+# The tray runs GTK on a thread of its own: the window does not use GTK.
+gtk = "0.18"
+
+[dev-dependencies]
+# Its own test window: pages are drawn and clicked without a screen (`view::clicks`).
+gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
+fluent-syntax = "0.12"
+
+# The Linux packages, built by packaging/linux/build.sh. The udev rule is what lets Musubi
+# read the mice and press keys without root, so installing reloads udev (packaging/linux/
+# postinst). The vendors' mouse pictures stay out: they are not ours to redistribute.
+[package.metadata.generate-rpm]
+name = "musubi"
+summary = "Gestures, actions and settings for your mouse"
+assets = [
+    { source = "target/release/musubi", dest = "/usr/bin/musubi", mode = "755" },
+    { source = "packaging/linux/70-musubi.rules", dest = "/usr/lib/udev/rules.d/70-musubi.rules", mode = "644" },
+    { source = "packaging/linux/musubi-uinput.conf", dest = "/usr/lib/modules-load.d/musubi.conf", mode = "644" },
+    { source = "packaging/linux/io.github.musubi-industries.Musubi.desktop", dest = "/usr/share/applications/io.github.musubi-industries.Musubi.desktop", mode = "644" },
+    { source = "target/linux/icons/64/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/64x64/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
+    { source = "target/linux/icons/128/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
+    { source = "target/linux/icons/256/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
+    { source = "target/linux/icons/512/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
+]
+post_install_script = "packaging/linux/postinst"
+post_uninstall_script = "packaging/linux/postrm"
+
+# Opened at run time rather than linked, so not found among the binary's libraries.
+[package.metadata.generate-rpm.requires]
+"libvulkan.so.1()(64bit)" = "*"
+"libayatana-appindicator3.so.1()(64bit)" = "*"
+
+# The Debian and Ubuntu package, with the RPM's files and scripts. cargo-deb reads paths
+# from this crate's folder, but for target/release.
+[package.metadata.deb]
+name = "musubi"
+maintainer = "Musubi <https://github.com/musubi-industries/musubi>"
+extended-description = "Gestures, actions and settings for your mouse: hold a button and move for media, shortcuts and desktops, and the mouse's own DPI, polling and buttons."
+section = "utils"
+priority = "optional"
+# The tray's library and the Vulkan loader are opened at run time, so listed by hand.
+depends = "$auto, libayatana-appindicator3-1, libvulkan1, udev"
+maintainer-scripts = "../../packaging/linux/"
+assets = [
+    ["target/release/musubi", "usr/bin/", "755"],
+    ["../../packaging/linux/70-musubi.rules", "usr/lib/udev/rules.d/", "644"],
+    ["../../packaging/linux/musubi-uinput.conf", "usr/lib/modules-load.d/musubi.conf", "644"],
+    ["../../packaging/linux/io.github.musubi-industries.Musubi.desktop", "usr/share/applications/", "644"],
+    ["../../target/linux/icons/64/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["../../target/linux/icons/128/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../../target/linux/icons/256/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../target/linux/icons/512/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+]

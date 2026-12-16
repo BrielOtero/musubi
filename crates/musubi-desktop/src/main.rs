@@ -1,0 +1,330 @@
+//! Musubi: a menu-bar app with the agent inside it, and a window showing the mouse, its
+//! controls and their assignments, drawn on the sidebar material on macOS and Mica on
+//! Windows 11. Closing the window, or Settings, leaves Musubi working until Quit Musubi;
+//! `--background` starts it without opening the window, as at login.
+//!
+//! Set `MUSUBI_DRY_RUN` (any value) to report the actions instead of carrying them out,
+//! to run beside another app that still acts on the same mouse.
+
+mod assets;
+mod curl;
+#[cfg(target_os = "macos")]
+mod glass;
+mod i18n;
+mod icon;
+#[cfg(any(not(target_os = "macos"), test))]
+mod instance;
+mod keys;
+mod layout;
+mod login;
+mod model;
+mod motion;
+mod palette;
+#[cfg(target_os = "macos")]
+mod permission;
+mod prefs;
+mod renders;
+mod report;
+#[cfg(unix)]
+mod terminate;
+mod tray;
+mod update;
+mod view;
+
+use futures::StreamExt as _;
+use gpui::{
+    ActivationPolicy, App, AppContext as _, Bounds, QuitMode, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, point, px, size,
+};
+use musubi_core::store;
+use std::{fs::OpenOptions, io::IsTerminal as _, sync::Mutex};
+
+use tracing_subscriber::EnvFilter;
+
+use crate::model::{AppModel, Model};
+
+/// Polled so a mouse plugged in shows its buttons within seconds. macOS cannot say, so it
+/// is never asked there.
+#[cfg(not(target_os = "macos"))]
+const DETECT_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn main() {
+    init_logging();
+    update::read_stand_ins();
+    let background = std::env::args().skip(1).any(|arg| arg == login::BACKGROUND);
+    let simulated = musubi_devices::simulating();
+    let dry_run = simulated || std::env::var_os("MUSUBI_DRY_RUN").is_some();
+    let scene = std::env::var_os("MUSUBI_SCENE").is_some();
+    let path = store::default_path().expect("a home folder for the settings");
+    // Dry runs and scenes act on nothing, so they may run beside the Musubi that does.
+    #[cfg(not(target_os = "macos"))]
+    let later_launches = if dry_run || scene {
+        None
+    } else {
+        let place = instance::place(path.parent().unwrap_or(&path));
+        let request = (!background).then_some(instance::Request::Open);
+        match instance::claim(&place, request) {
+            instance::Claim::Alone(listener) => listener,
+            instance::Claim::Running => {
+                tracing::info!(asked = ?request, "another Musubi is running; this one exits");
+                return;
+            }
+        }
+    };
+    let (config, config_unreadable) = match store::load(&path) {
+        Ok((config, origin)) => {
+            tracing::info!(origin, path = %path.display(), "settings loaded");
+            (config, false)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not read the settings; starting with none");
+            let config = musubi_core::Config {
+                version: 1,
+                ..musubi_core::Config::default()
+            };
+            (config, true)
+        }
+    };
+
+    motion::refresh_reduced();
+    let app = gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::Explicit);
+    // Opening Musubi again while it runs, from Finder or the Dock on macOS.
+    app.on_reopen(open_window);
+    app.run(move |cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        let background = background || login::launched_at_login();
+        cx.set_activation_policy(ActivationPolicy::Accessory);
+        if !dry_run && !scene {
+            login::refresh();
+        }
+        // On macOS no request yet: its alert would come before the window says what it is
+        // for, so the guide asks when the person chooses to allow it. Elsewhere getting
+        // ready asks nothing, and makes Linux's input device before the first action.
+        #[cfg(not(target_os = "macos"))]
+        musubi_platform::prepare();
+        let allowed = musubi_platform::allowed();
+        if !dry_run && !allowed {
+            tracing::warn!(
+                "Musubi is not allowed to press keys yet; actions do nothing until it is"
+            );
+        }
+        let (sender, mut events) = futures::channel::mpsc::unbounded();
+        let options = musubi_agent::Options { dry_run, simulated };
+        let agent = musubi_agent::spawn(config.clone(), options, move |event| {
+            let _ = sender.unbounded_send(event);
+        });
+        #[cfg(unix)]
+        terminate::release_on_signal({
+            let agent = agent.clone();
+            move || agent.release()
+        });
+        let releasing = agent.clone();
+        cx.on_app_quit(move |_| {
+            releasing.release();
+            async {}
+        })
+        .detach();
+        let model = cx.new(move |_| Model::new(config, path, agent, dry_run, allowed));
+        model.update(cx, |model, cx| {
+            model.config_unreadable = config_unreadable;
+            model.watch_for_updates(cx);
+        });
+        renders::serve(model.clone(), cx);
+        cx.set_global(AppModel(model.clone()));
+        #[cfg(not(target_os = "macos"))]
+        let watched = model.clone();
+        cx.spawn(async move |cx| {
+            while let Some(event) = events.next().await {
+                model.update(cx, |model, cx| model.apply(event, cx));
+            }
+        })
+        .detach();
+        #[cfg(not(target_os = "macos"))]
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(DETECT_EVERY).await;
+                // Listing devices can take a while: not on the thread that draws.
+                let now = cx
+                    .background_executor()
+                    .spawn(async { musubi_platform::any_mouse_controls() })
+                    .await;
+                watched.update(cx, |model, cx| model.set_detected(now, cx));
+            }
+        })
+        .detach();
+        #[cfg(not(target_os = "macos"))]
+        if let Some(listener) = later_launches {
+            let (sender, mut requests) = futures::channel::mpsc::unbounded();
+            listener.serve(move |request| {
+                let _ = sender.unbounded_send(request);
+            });
+            cx.spawn(async move |cx| {
+                while let Some(instance::Request::Open) = requests.next().await {
+                    cx.update(open_window);
+                }
+            })
+            .detach();
+        }
+        tray::install(cx);
+        if background {
+            tracing::info!("started in the background");
+        } else {
+            open_window(cx);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(section) = view::scene_settings() {
+            open_settings(cx, Some(section));
+        }
+    });
+}
+
+/// Brings the window forward, opening it again if it was closed.
+pub fn open_window(cx: &mut App) {
+    let model = cx.global::<AppModel>().0.clone();
+    if let Some(handle) = model.read(cx).window
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        cx.activate(true);
+        return;
+    }
+    let (width, height) = (1360.0, 800.0);
+    #[cfg(debug_assertions)]
+    let (width, height) = view::scene_size().unwrap_or((width, height));
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Musubi".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(18.0), px(18.0))),
+        }),
+        window_background: backdrop(),
+        window_min_size: Some(size(px(view::MIN_WIDTH), px(view::MIN_HEIGHT))),
+        // Linux desktops find the window's name and icon by its `.desktop` entry, named so.
+        app_id: Some("io.github.musubi-industries.Musubi".into()),
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, |window, cx| {
+        #[cfg(target_os = "macos")]
+        glass::attach(window);
+        let model = model.clone();
+        cx.new(|cx| view::MusubiWindow::new(model, view::Kind::Main, window, cx))
+    });
+    match opened {
+        Ok(handle) => model.update(cx, |model, _| model.window = Some(handle)),
+        Err(error) => tracing::warn!(%error, "could not open the window"),
+    }
+    cx.activate(true);
+}
+
+/// Brings the Settings window forward, opening it if it is closed, at `section` when one is
+/// named. It leaves the main window as it is, closed or not.
+pub fn open_settings(cx: &mut App, section: Option<view::Section>) {
+    let model = cx.global::<AppModel>().0.clone();
+    model.update(cx, |model, cx| model.read_open_at_login(cx));
+    if let Some(handle) = model.read(cx).settings_window
+        && handle
+            .update(cx, |this, window, cx| {
+                if let Some(section) = section {
+                    this.show_section(section, cx);
+                }
+                window.activate_window();
+            })
+            .is_ok()
+    {
+        cx.activate(true);
+        return;
+    }
+    let (width, height) = view::SETTINGS_SIZE;
+    let (least_width, least_height) = view::SETTINGS_LEAST;
+    let title = model
+        .read(cx)
+        .prefs
+        .language
+        .resolve()
+        .t(i18n::msg::SETTINGS);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(width), px(height)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(18.0), px(18.0))),
+        }),
+        window_background: backdrop(),
+        window_min_size: Some(size(px(least_width), px(least_height))),
+        app_id: Some("io.github.musubi-industries.Musubi".into()),
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, |window, cx| {
+        #[cfg(target_os = "macos")]
+        glass::attach(window);
+        let model = model.clone();
+        let kind = view::Kind::Settings(section.unwrap_or_default());
+        cx.new(|cx| view::MusubiWindow::new(model, kind, window, cx))
+    });
+    match opened {
+        Ok(handle) => model.update(cx, |model, _| model.settings_window = Some(handle)),
+        Err(error) => tracing::warn!(%error, "could not open Settings"),
+    }
+    cx.activate(true);
+}
+
+/// Opens Settings at About and updates, where the check shows, and checks.
+pub fn check_for_updates(cx: &mut App) {
+    open_settings(cx, Some(view::Section::About));
+    let model = cx.global::<AppModel>().0.clone();
+    model.update(cx, |model, cx| model.check_for_updates(cx));
+}
+
+/// Opens System Settings where Musubi is allowed to press keys, with the drag-in guide.
+pub fn allow_keys(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    permission::start(cx);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
+}
+
+/// macOS paints its own glass under a transparent window; Windows 11 has Mica.
+fn backdrop() -> WindowBackgroundAppearance {
+    if cfg!(target_os = "macos") {
+        WindowBackgroundAppearance::Transparent
+    } else if cfg!(windows) {
+        WindowBackgroundAppearance::MicaBackdrop
+    } else {
+        WindowBackgroundAppearance::Blurred
+    }
+}
+
+/// Started from Finder or at login there is no terminal, so the log goes beside the
+/// settings, to `musubi.log`.
+fn init_logging() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let file = (!std::io::stderr().is_terminal())
+        .then(|| {
+            store::default_path()
+                .ok()?
+                .parent()
+                .map(|dir| dir.join("musubi.log"))
+        })
+        .flatten()
+        .and_then(|path| OpenOptions::new().create(true).append(true).open(path).ok());
+    match file {
+        Some(file) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(Mutex::new(file))
+            .init(),
+        None => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .init(),
+    }
+}

@@ -1,0 +1,100 @@
+//! The macOS parts GPUI does not draw: the sidebar material, the window buttons and the
+//! accent colour. GPUI has no system materials, so an `NSVisualEffectView` sits under the
+//! transparent window.
+
+use gpui::Rgba;
+use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    NSAutoresizingMaskOptions, NSColor, NSColorSpace, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton,
+    NSWindowOrderingMode,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use crate::prefs::Theme;
+
+fn ns_window(window: &gpui::Window) -> Option<Retained<NSWindow>> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: AppKit handles carry GPUI's live NSView, valid while the window is open.
+    let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
+    view.window()
+}
+
+/// Puts the sidebar material under GPUI's view. Does nothing if the window is not there.
+pub fn attach(window: &gpui::Window) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    // GPUI's view is a subview of the content view, so a subview placed below everything
+    // sits behind GPUI's drawing rather than on top of it.
+    let Some(content) = ns_window(window).and_then(|window| window.contentView()) else {
+        return;
+    };
+    let backdrop =
+        NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), content.bounds());
+    backdrop.setMaterial(NSVisualEffectMaterial::Sidebar);
+    backdrop.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    backdrop.setState(NSVisualEffectState::FollowsWindowActiveState);
+    backdrop.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    let backdrop: Retained<NSView> = Retained::into_super(backdrop);
+    content.addSubview_positioned_relativeTo(&backdrop, NSWindowOrderingMode::Below, None);
+}
+
+/// Shows or hides the close, minimise and zoom buttons, for when the window wears another
+/// system's look and draws that system's buttons itself.
+pub fn set_window_buttons(window: &gpui::Window, visible: bool) {
+    let Some(window) = ns_window(window) else {
+        return;
+    };
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = window.standardWindowButton(kind) {
+            button.setHidden(!visible);
+        }
+    }
+}
+
+/// Holds the window light or dark whatever the system is, or lets it follow the system
+/// again, so the materials macOS draws behind it match the theme.
+pub fn force_theme(window: &gpui::Window, theme: Theme) {
+    let Some(window) = ns_window(window) else {
+        return;
+    };
+    // SAFETY: AppKit's appearance names are constant strings, set before any app code runs.
+    let name = match theme {
+        Theme::System => None,
+        Theme::Light => Some(unsafe { NSAppearanceNameAqua }),
+        Theme::Dark => Some(unsafe { NSAppearanceNameDarkAqua }),
+    };
+    let appearance = name.and_then(NSAppearance::appearanceNamed);
+    window.setAppearance(appearance.as_deref());
+}
+
+/// Where the zoom button, the last of the window buttons, ends from the window's left
+/// edge, in points. macOS 26 made the buttons larger, so this is read, not assumed.
+pub fn window_buttons_end(window: &gpui::Window) -> Option<f32> {
+    let zoom = ns_window(window)?.standardWindowButton(NSWindowButton::ZoomButton)?;
+    let frame = zoom.convertRect_toView(zoom.bounds(), None);
+    Some((frame.origin.x + frame.size.width) as f32)
+}
+
+/// The accent colour chosen in System Settings, in sRGB.
+pub fn system_accent() -> Option<Rgba> {
+    let color =
+        NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    Some(Rgba {
+        r: color.redComponent() as f32,
+        g: color.greenComponent() as f32,
+        b: color.blueComponent() as f32,
+        a: 1.0,
+    })
+}
