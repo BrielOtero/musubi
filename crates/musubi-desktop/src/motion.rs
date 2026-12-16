@@ -24,8 +24,6 @@ pub const EASE_IN_OUT: Curve = Curve::new(0.77, 0.0, 0.175, 1.0);
 /// A soft ease-out for fades and for the light that crosses the window after an update,
 /// which `EASE_OUT` would throw most of the way at once.
 pub const SOFT_OUT: Curve = Curve::new(0.25, 0.1, 0.35, 1.0);
-/// Runs a little past its end and settles back, for the onigiri's hop.
-pub const OVERSHOOT: Curve = Curve::new(0.34, 1.56, 0.64, 1.0);
 
 /// How far along a quick spring is, 0 to 1, `seconds` after it lets go: stiffness 500,
 /// damping 25 and mass 1, so it passes its mark by about 12 % and settles within
@@ -294,15 +292,6 @@ mod tests {
                 last = value;
             }
         }
-    }
-
-    #[test]
-    fn the_overshoot_runs_past_its_end_and_settles_back() {
-        let peak = (1..100)
-            .map(|step| OVERSHOOT.at(step as f32 / 100.0))
-            .fold(0.0, f32::max);
-        assert!(peak > 1.05, "{peak}");
-        assert_eq!(OVERSHOOT.at(1.0), 1.0);
     }
 
     /// Reference values from a separate bisection of the same Bézier curves.

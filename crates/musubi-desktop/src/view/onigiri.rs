@@ -4,16 +4,19 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Styled as _,
-    Window, canvas, div, img, point, px, rgb,
+    AnyElement, Bounds, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
+    PathBuilder, Pixels, Point, Styled as _, StyledImage as _, Window, canvas, div, img, point,
+    prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::{Marks, MusubiWindow};
+use super::{Marks, MusubiWindow, teleport::Seat};
 use crate::{
     icon,
-    motion::{self, EASE_OUT},
+    motion::{self, Curve, EASE_OUT},
 };
 
+/// Narrower than this share of itself, the face's thinnest strokes would cover the rice.
+const FACE_FROM: f32 = 0.5;
 /// Below this a stroke drops out of a pixel and the face loses a feature.
 const THINNEST_PX: f32 = 0.85;
 const SAMPLES: u8 = 12;
@@ -236,17 +239,18 @@ impl Pose {
 }
 
 impl MusubiWindow {
-    /// The onigiri `points` across over `rice`, making `play`'s expression if any.
+    /// The onigiri at home, `points` across over `rice`, making `play`'s expression if any.
     pub(super) fn onigiri(&self, rice: &Marks, points: f32, play: Option<Play>) -> AnyElement {
         let face = play.and_then(|play| Some((play.expression, play.amount()?)));
         let squash = play.map_or(1.0, |play| play.squash());
-        self.onigiri_drawn(rice, points, face, Stretch::even(squash))
+        self.onigiri_in(Seat::Home, rice, points, face, Stretch::even(squash))
     }
 
-    /// The onigiri `points` across, `amount` of the way to `face`'s expression and stretched
+    /// The onigiri in `seat`, `points` across, `amount` of the way to `face`'s expression and stretched
     /// about a point near its foot, where it stands.
     pub(super) fn onigiri_drawn(
         &self,
+        seat: Seat,
         rice: &Marks,
         points: f32,
         face: Option<(Expression, f32)>,
@@ -269,17 +273,26 @@ impl MusubiWindow {
                     .top(px((points - height) * STANDS_AT - stretch.lift))
                     .w(px(width))
                     .h(px(height))
-                    .child(img(rice.for_page(self.palette.dark)).size_full())
                     .child(
-                        canvas(
-                            move |_, _, _| pose,
-                            move |bounds, pose, window, _| paint_face(bounds, &pose, window),
+                        img(rice.for_page(self.palette.dark))
+                            .debug_selector(move || format!("onigiri-{seat:?}"))
+                            .size_full()
+                            // The image's own would keep it from being squashed.
+                            .aspect_ratio(width / height)
+                            .object_fit(ObjectFit::Fill),
+                    )
+                    .when(stretch.across >= FACE_FROM, |rice| {
+                        rice.child(
+                            canvas(
+                                move |_, _, _| pose,
+                                move |bounds, pose, window, _| paint_face(bounds, &pose, window),
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
                         )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    ),
+                    }),
             )
             .into_any_element()
     }
@@ -305,6 +318,31 @@ impl Stretch {
             across: scale,
             down: scale,
             lift: 0.0,
+        }
+    }
+
+    /// Both at once.
+    pub(super) fn with(self, other: Self) -> Self {
+        Self {
+            across: self.across * other.across,
+            down: self.down * other.down,
+            lift: self.lift + other.lift,
+        }
+    }
+
+    /// `x` of the way from 0 to 1 along `keys`, each reached by `curve`.
+    pub(super) fn along(keys: &[(f32, Stretch)], x: f32, curve: Curve) -> Self {
+        let index = keys[..keys.len() - 1]
+            .iter()
+            .rposition(|(at, _)| *at <= x)
+            .unwrap_or(0);
+        let ((from_at, from), (to_at, to)) = (keys[index], keys[index + 1]);
+        let eased = curve.at((x - from_at) / (to_at - from_at));
+        let mix = |a: f32, b: f32| a + (b - a) * eased;
+        Self {
+            across: mix(from.across, to.across),
+            down: mix(from.down, to.down),
+            lift: mix(from.lift, to.lift),
         }
     }
 }

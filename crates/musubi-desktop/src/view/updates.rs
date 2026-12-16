@@ -16,12 +16,13 @@ use super::{
     MusubiWindow, Overlay, Tagged as _,
     frame::Choice,
     onigiri::{Expression, Play, Stretch},
+    teleport::Seat,
 };
 use crate::{
     assets::{Icon, icon},
     i18n::{Lang, Msg, msg},
     model::{Delivery, UpdateState},
-    motion::{self, EASE_OUT, OVERSHOOT, SOFT_OUT, SPRING_SETTLES},
+    motion::{self, EASE_OUT, SOFT_OUT, SPRING_SETTLES},
     palette::Palette,
     prefs::{Look, Prefs, Updates},
     update::{self, Channel, Highlight, Release},
@@ -54,17 +55,17 @@ const CARD_MARK: f32 = 22.0;
 /// A panel over the window keeps this much of the window showing above and below it.
 const PANEL_MARGIN: f32 = 16.0;
 
+pub(super) const GRAINS: usize = 12;
+/// Grains leave in four waves this far apart, in milliseconds, and fly this long.
+const GRAIN_STAGGER: f32 = 25.0;
+const GRAIN_FLIGHT: f32 = 900.0;
+pub(super) const GRAINS_LAST: f32 = 3.0 * GRAIN_STAGGER + GRAIN_FLIGHT;
+
 /// What's new's sizes in points and timeline in milliseconds from its opening (DESIGN.md, Updates).
 mod popup {
     pub const WIDTH: f32 = 400.0;
-    pub const HOP_AT: f32 = 240.0;
-    pub const HOP: f32 = 560.0;
-    pub const FACE_AT: f32 = 300.0;
-    pub const GRAINS: usize = 12;
-    pub const GRAIN_AT: f32 = 380.0;
-    /// Grains leave in four waves this far apart.
-    pub const GRAIN_STAGGER: f32 = 25.0;
-    pub const GRAIN_FLIGHT: f32 = 900.0;
+    /// As the onigiri lands (`teleport`).
+    pub const FACE_AT: f32 = 700.0;
     pub const ROLL_AT: f32 = 520.0;
     pub const ROLL: f32 = 520.0;
     pub const ROLL_HEIGHT: f32 = 18.0;
@@ -74,7 +75,7 @@ mod popup {
     pub const ACTIONS_AT: f32 = 920.0;
     pub const ACTIONS_IN: f32 = 300.0;
     /// Everything has come to rest by now, the face included.
-    pub const SETTLED: f32 = 1700.0;
+    pub const SETTLED: f32 = 2100.0;
 }
 
 /// The opening after an update: when it started, and when its card was closed.
@@ -210,7 +211,11 @@ impl Light {
 
 impl MusubiWindow {
     /// Time since `started`. A scene's `at=<ms>` holds every update moment there, for a still.
-    fn since(&self, started: Instant) -> Duration {
+    pub(super) fn since(&self, started: Instant) -> Duration {
+        #[cfg(test)]
+        if let Some(at) = self.held_at {
+            return at;
+        }
         #[cfg(debug_assertions)]
         if let Some(ms) = super::scene::get("at").and_then(|ms| ms.parse().ok()) {
             return Duration::from_millis(ms);
@@ -472,6 +477,21 @@ impl MusubiWindow {
         )
     }
 
+    /// Where the onigiri belongs now in the main window.
+    pub(super) fn seat(&self, sidebar: bool, cx: &gpui::App) -> Seat {
+        let card = match &self.opening {
+            Some(opening) if opening.card_in.is_some() => !opening.leaving,
+            _ => self.offer_closed.is_none() && self.model.read(cx).offer().is_some(),
+        };
+        if self.overlay == Overlay::WhatsNew {
+            Seat::WhatsNew
+        } else if card && sidebar {
+            Seat::Card
+        } else {
+            Seat::Home
+        }
+    }
+
     fn close_offer(&mut self, cx: &mut Context<Self>) {
         if self.offer_closed.is_some() {
             return;
@@ -518,7 +538,8 @@ impl MusubiWindow {
             .gap(px(10.0))
             .px(px(2.0))
             .mb(px(6.0))
-            .child(self.onigiri_drawn(
+            .child(self.onigiri_in(
+                Seat::Card,
                 &self.marks,
                 CARD_MARK,
                 Some((Expression::Happy, 1.0)),
@@ -637,8 +658,7 @@ impl MusubiWindow {
         self.open_whats_new(WhatsNew::available(release), cx);
     }
 
-    /// What's new: the onigiri hops and goes Happy as rice bursts from it, the version rolls
-    /// in, then the highlights one after another. With reduced motion it simply appears.
+    /// What's new: the onigiri lands in it and goes Happy, the version rolls in, then the highlights one after another. With reduced motion it simply appears.
     pub(super) fn whats_new_popup(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(whats_new) = &self.whats_new else {
             return div().into_any_element();
@@ -660,35 +680,17 @@ impl MusubiWindow {
             })
             .flatten()
             .map(|amount| (Expression::Happy, amount));
-        let rice = p.rice;
-        let grains: Vec<Grain> = (0..popup::GRAINS)
-            .filter_map(|index| grain(index, t))
-            .collect();
-        let mark = div().flex().justify_center().mb(px(10.0)).child(
-            div()
-                .relative()
-                .size(px(super::Marks::POPUP_POINTS))
-                .child(self.onigiri_drawn(
-                    &self.popup_marks,
-                    super::Marks::POPUP_POINTS,
-                    face,
-                    hop(t),
-                ))
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, (), window, _| {
-                            for grain in &grains {
-                                paint_grain(bounds.center(), grain, rice, window);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                ),
-        );
+        let mark = div()
+            .flex()
+            .justify_center()
+            .mb(px(10.0))
+            .child(self.onigiri_in(
+                Seat::WhatsNew,
+                &self.popup_marks,
+                super::Marks::POPUP_POINTS,
+                face,
+                Stretch::NONE,
+            ));
         let line = match (&whats_new.from, whats_new.available) {
             (Some(from), _) => self.rolling_version(msg::UPDATED_TO, from, &whats_new.version, t),
             (None, true) => l
@@ -1129,61 +1131,21 @@ fn share(part: Duration, whole: Duration) -> f32 {
     (part.as_secs_f32() / whole.as_secs_f32()).clamp(0.0, 1.0)
 }
 
-/// The mark's hop `t` ms into What's new: it squashes, jumps with a stretch, and lands.
-fn hop(t: f32) -> Stretch {
-    const KEYS: [(f32, Stretch); 4] = [
-        (0.0, Stretch::NONE),
-        (
-            0.25,
-            Stretch {
-                across: 1.08,
-                down: 0.9,
-                lift: 0.0,
-            },
-        ),
-        (
-            0.6,
-            Stretch {
-                across: 0.97,
-                down: 1.04,
-                lift: 10.0,
-            },
-        ),
-        (1.0, Stretch::NONE),
-    ];
-    let x = (t - popup::HOP_AT) / popup::HOP;
-    if !(0.0..1.0).contains(&x) {
-        return Stretch::NONE;
-    }
-    let index = KEYS[..KEYS.len() - 1]
-        .iter()
-        .rposition(|(at, _)| *at <= x)
-        .unwrap_or(0);
-    let ((from_at, from), (to_at, to)) = (KEYS[index], KEYS[index + 1]);
-    let eased = OVERSHOOT.at((x - from_at) / (to_at - from_at));
-    let mix = |a: f32, b: f32| a + (b - a) * eased;
-    Stretch {
-        across: mix(from.across, to.across),
-        down: mix(from.down, to.down),
-        lift: mix(from.lift, to.lift),
-    }
-}
-
 /// A grain of rice in flight: where it is from the mark's centre, in points, its turn in
 /// radians, and how much it shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Grain {
-    x: f32,
-    y: f32,
-    turn: f32,
-    opacity: f32,
+pub(super) struct Grain {
+    pub x: f32,
+    pub y: f32,
+    pub turn: f32,
+    pub opacity: f32,
 }
 
-/// Grain `index` `t` ms into What's new: a fan from up-left round to down-left, each flying
+/// Grain `index` `since` ms after the rice bursts: a fan from up-left round to down-left, each flying
 /// out, turning, then dropping as it fades.
-fn grain(index: usize, t: f32) -> Option<Grain> {
+pub(super) fn grain(index: usize, since: f32) -> Option<Grain> {
     let wave = (index % 4) as f32;
-    let x = (t - popup::GRAIN_AT - wave * popup::GRAIN_STAGGER) / popup::GRAIN_FLIGHT;
+    let x = (since - wave * GRAIN_STAGGER) / GRAIN_FLIGHT;
     if !(0.0..1.0).contains(&x) {
         return None;
     }
@@ -1215,7 +1177,7 @@ fn grain(index: usize, t: f32) -> Option<Grain> {
 }
 
 /// A grain, 5 by 8 points, turned about its own centre.
-fn paint_grain(centre: Point<Pixels>, grain: &Grain, rice: Rgba, window: &mut Window) {
+pub(super) fn paint_grain(centre: Point<Pixels>, grain: &Grain, rice: Rgba, window: &mut Window) {
     const STEPS: u8 = 16;
     let (sin, cos) = grain.turn.sin_cos();
     let outline: Vec<Point<Pixels>> = (0..STEPS)
@@ -1350,28 +1312,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_hop_squashes_jumps_and_lands_where_it_started() {
-        assert_eq!(hop(0.0), Stretch::NONE, "before it");
-        assert_eq!(hop(popup::HOP_AT + popup::HOP), Stretch::NONE, "after it");
-        let squashed = hop(popup::HOP_AT + 0.25 * popup::HOP);
-        assert!((squashed.across - 1.08).abs() < 1e-3 && (squashed.down - 0.9).abs() < 1e-3);
-        let up = hop(popup::HOP_AT + 0.6 * popup::HOP);
-        assert!((up.lift - 10.0).abs() < 1e-3, "{up:?}");
-    }
-
-    #[test]
     fn grains_burst_out_fall_and_fade() {
-        for index in 0..popup::GRAINS {
-            assert_eq!(grain(index, popup::GRAIN_AT - 1.0), None, "not yet");
-            assert_eq!(
-                grain(index, popup::GRAIN_AT + 100.0 + popup::GRAIN_FLIGHT),
-                None,
-                "gone"
-            );
+        for index in 0..GRAINS {
+            assert_eq!(grain(index, -1.0), None, "not yet");
+            assert_eq!(grain(index, GRAINS_LAST), None, "gone");
         }
-        let early = grain(0, popup::GRAIN_AT + 30.0).unwrap();
-        let out = grain(0, popup::GRAIN_AT + 0.69 * popup::GRAIN_FLIGHT).unwrap();
-        let late = grain(0, popup::GRAIN_AT + 0.95 * popup::GRAIN_FLIGHT).unwrap();
+        let early = grain(0, 30.0).unwrap();
+        let out = grain(0, 0.69 * GRAIN_FLIGHT).unwrap();
+        let late = grain(0, 0.95 * GRAIN_FLIGHT).unwrap();
         assert!(early.x.hypot(early.y) < out.x.hypot(out.y), "flies out");
         assert!(late.y > out.y, "drops");
         assert!(late.opacity < out.opacity, "fades");

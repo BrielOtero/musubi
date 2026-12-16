@@ -48,6 +48,7 @@ mod settings;
 mod settings_window;
 mod shell;
 mod shortcut;
+mod teleport;
 mod updates;
 
 use frame::Choice;
@@ -263,6 +264,11 @@ pub struct MusubiWindow {
     opening_due: Option<(String, Instant)>,
     /// What What's new shows, kept while it fades out.
     whats_new: Option<updates::WhatsNew>,
+    trip: teleport::Trip,
+    places: std::rc::Rc<Cell<teleport::Places>>,
+    /// Holds every animation timed by `since` this far in, for a test to look at.
+    #[cfg(test)]
+    held_at: Option<Duration>,
     /// When the card offering a newer version was closed, while it fades.
     offer_closed: Option<Instant>,
     /// When a redraw already asked for is due.
@@ -529,6 +535,13 @@ impl MusubiWindow {
             opening: None,
             opening_due: None,
             whats_new: None,
+            trip: teleport::Trip::resting(match kind {
+                Kind::Main => teleport::Seat::Home,
+                Kind::Settings(_) => teleport::Seat::Away,
+            }),
+            places: std::rc::Rc::default(),
+            #[cfg(test)]
+            held_at: None,
             offer_closed: None,
             redraw_at: Cell::new(None),
             window_height: plan::MIN_HEIGHT,
@@ -1550,6 +1563,7 @@ impl MusubiWindow {
             sidebar: shown * plan::SIDEBAR,
         });
         self.keep_opening(plan.shows_sidebar(), cx);
+        self.send_onigiri(self.seat(plan.shows_sidebar(), cx), window);
         #[cfg(debug_assertions)]
         if scene::get("press").as_deref() == Some("install") {
             let model = self.model.clone();
@@ -1679,6 +1693,7 @@ impl MusubiWindow {
             })
             .children(self.toast(cx))
             .children(self.overlay_layer(cx))
+            .children(self.onigiri_trip())
             .children(self.opening_light())
             .into_any_element()
     }
