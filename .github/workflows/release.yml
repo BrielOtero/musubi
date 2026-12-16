@@ -125,6 +125,7 @@ jobs:
           archs=$(lipo -archs target/Musubi.app/Contents/MacOS/musubi)
           [ "$archs" = arm64 ] || { echo "::error::built for $archs, not arm64"; exit 1; }
           codesign --verify --strict target/Musubi.app
+          [ -s target/Musubi.app/Contents/Resources/Licences/THIRD-PARTY-LICENSES.txt ]
       # The disk image people drag Musubi from into Applications, opened again to check the
       # app inside is whole and still signed.
       - name: Disk image
@@ -200,7 +201,9 @@ jobs:
         run: |
           $name = "Musubi-$env:VERSION-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/musubi.exe, LICENSE, README.md $name
+          python scripts/third-party.py ${{ matrix.target }} "$name/THIRD-PARTY-LICENSES.txt"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item target/${{ matrix.target }}/release/musubi.exe, LICENSE, ACKNOWLEDGEMENTS.md, README.md $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -220,12 +223,26 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     # Natively on each architecture: GTK, udev and the rest would otherwise need an arm64
-    # sysroot. Both run Ubuntu 24.04, so the packages ask for the same glibc.
+    # sysroot. In Debian 12, the oldest system supported: a program asks for the glibc it was
+    # built with, or newer.
     runs-on: ${{ matrix.runner }}
+    container: debian:12
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 90
     permissions:
       contents: read
     steps:
+      # The checks' libraries, for GPUI, the tray, udev and D-Bus, and what a bare Debian lacks:
+      # a compiler, git and curl, with zstd for the tarball. First, since checkout needs git.
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git python3 zstd \
+            pkg-config clang libudev-dev libdbus-1-dev libgtk-3-dev libxdo-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libfontconfig-dev libfreetype-dev libvulkan-dev libssl-dev libzstd-dev
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -237,13 +254,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: notes
-          path: ${{ runner.temp }}/notes
+          path: notes
+      # By its path in the container: `runner.temp` is the one outside it.
       - name: Notes for What's new
-        shell: bash
-        env:
-          NOTES: ${{ runner.temp }}/notes/changes.md
-        run: echo "MUSUBI_NOTES=$NOTES" >> "$GITHUB_ENV"
-      # The arm64 image may come without rustup.
+        run: echo "MUSUBI_NOTES=$PWD/notes/changes.md" >> "$GITHUB_ENV"
       - name: Rust
         run: |
           if ! command -v rustup >/dev/null; then
@@ -252,13 +266,6 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           rustup toolchain install
-      # The checks' libraries, for GPUI, the tray, udev and D-Bus, and zstd for the tarball.
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libudev-dev libdbus-1-dev libgtk-3-dev libxdo-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
-            libfontconfig-dev libfreetype-dev libvulkan-dev libssl-dev libzstd-dev zstd
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-deb,cargo-generate-rpm
@@ -270,6 +277,10 @@ jobs:
           dpkg-deb --info target/linux/*.deb
           deb=$(dpkg-deb --contents target/linux/*.deb)
           grep -q ' ./usr/bin/musubi$' <<<"$deb"
+          grep -q ' ./usr/share/doc/musubi/THIRD-PARTY-LICENSES.txt$' <<<"$deb"
+          newest=$(objdump -T target/release/musubi | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -n 1)
+          [ "$(printf '%s\n' "$newest" GLIBC_2.36 | sort -V | tail -n 1)" = GLIBC_2.36 ] ||
+            { echo "::error::asks for $newest, newer than Debian 12's"; exit 1; }
           tarball=$(tar --zstd -tf target/linux/*.tar.zst)
           grep -qx 'usr/bin/musubi' <<<"$tarball"
       # One PKGBUILD covers both architectures and builds from the tarball beside it. makepkg

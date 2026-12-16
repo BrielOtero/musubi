@@ -128,6 +128,9 @@ assets = [
     { source = "target/linux/icons/128/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
     { source = "target/linux/icons/256/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
     { source = "target/linux/icons/512/io.github.musubi-industries.Musubi.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.musubi-industries.Musubi.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/musubi/LICENSE", mode = "644" },
+    { source = "ACKNOWLEDGEMENTS.md", dest = "/usr/share/doc/musubi/ACKNOWLEDGEMENTS.md", mode = "644" },
+    { source = "target/linux/THIRD-PARTY-LICENSES.txt", dest = "/usr/share/doc/musubi/THIRD-PARTY-LICENSES.txt", mode = "644" },
 ]
 post_install_script = "packaging/linux/postinst"
 post_uninstall_script = "packaging/linux/postrm"
@@ -157,4 +160,7 @@ assets = [
     ["../../target/linux/icons/128/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
     ["../../target/linux/icons/256/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
     ["../../target/linux/icons/512/io.github.musubi-industries.Musubi.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+    ["../../LICENSE", "usr/share/doc/musubi/", "644"],
+    ["../../ACKNOWLEDGEMENTS.md", "usr/share/doc/musubi/", "644"],
+    ["../../target/linux/THIRD-PARTY-LICENSES.txt", "usr/share/doc/musubi/", "644"],
 ]

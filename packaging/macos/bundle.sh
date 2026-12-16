@@ -50,8 +50,10 @@ else
 fi
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licences"
 cp "$bin/musubi" "$app/Contents/MacOS/musubi"
+cp "$root/LICENSE" "$root/ACKNOWLEDGEMENTS.md" "$app/Contents/Resources/Licences/"
+"$root/scripts/third-party.py" aarch64-apple-darwin "$app/Contents/Resources/Licences/THIRD-PARTY-LICENSES.txt"
 
 # Vendor renders are not in git; scripts/sync-assets.sh fetches them.
 renders="$root/crates/musubi-desktop/assets/vendor/devices"
