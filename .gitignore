@@ -1,0 +1,4 @@
+/target
+node_modules/
+.DS_Store
+/crates/musubi-desktop/assets/vendor/
