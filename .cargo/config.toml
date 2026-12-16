@@ -1,0 +1,4 @@
+# Windows: Microsoft's C runtime linked into the executable, so Musubi starts on a computer
+# without the Visual C++ Redistributable; a clean Windows 11 has none (vcruntime140.dll).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
