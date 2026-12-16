@@ -65,7 +65,7 @@ dev-build:
     gh workflow run release.yml --ref dev
     @echo "Started. Follow it with: gh run watch"
 
-# Open the app as after an update, without updating: updated, available, uptodate or offline.
+# Play an update without touching the installed app: install (a real one), updated, available, uptodate or offline.
 try-update scenario:
     scripts/try-update.sh {{ scenario }}
 

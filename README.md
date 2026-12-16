@@ -190,9 +190,12 @@ the repository keeps no changelog file. `just notes` shows what the next release
 
 ### Trying updates locally
 
-`scripts/try-update.sh updated|available|uptodate|offline` plays an update moment with no
-release behind it: the first start after an update, a newer version on offer, an up-to-date
-check, or a feed that cannot be read. It runs an optimised build (`target/release/musubi`, made
+On macOS `scripts/try-update.sh install` plays a whole update: a copy of the app in a throwaway
+folder downloads the newest Dev build, offers it in the sidebar and turns into it.
+
+`scripts/try-update.sh updated|available|uptodate|offline` plays one moment with no
+release behind it: the first start after an update, a newer version to download by hand, an
+up-to-date check, or a feed that cannot be read. It runs an optimised build (`target/release/musubi`, made
 first, unless another path follows) in a throwaway home folder with copies of your settings and
 a feed it writes itself, through variables any build reads at start and logs when set:
 
