@@ -120,6 +120,28 @@ jobs:
       - run: rustup toolchain install
       - name: Musubi.app for Apple silicon
         run: MUSUBI_INSTALL=0 packaging/macos/bundle.sh
+      # One certificate for every release, so macOS keeps the permission to press keys across
+      # updates (scripts/release-certificate.sh). After the build, whose crates run code of their
+      # own, and in a keychain that goes with this step.
+      - name: Sign
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "::warning::no certificate: signed ad hoc, so updating asks for permission again"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          trap 'security delete-keychain "$keychain"; rm -f "$RUNNER_TEMP/signing.p12"' EXIT
+          lock=$(openssl rand -hex 16)
+          security create-keychain -p "$lock" "$keychain"
+          security unlock-keychain -p "$lock" "$keychain"
+          printf %s "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$lock" "$keychain" >/dev/null
+          codesign --force --keychain "$keychain" --sign "Musubi Releases" target/Musubi.app
+          codesign --display --requirements - target/Musubi.app 2>&1 | grep -q 'certificate leaf = H"'
       - name: Check the app
         run: |
           archs=$(lipo -archs target/Musubi.app/Contents/MacOS/musubi)
