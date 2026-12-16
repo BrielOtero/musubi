@@ -14,10 +14,32 @@ later your phone. It turns their buttons, wheels and gestures into
 actions on your computer, and lets them work as one.
 
 > **Status: early.** It runs on macOS, Windows and Linux with any mouse, and does more with
-> the [ones it knows](#mice); build it yourself (below).
+> the [ones it knows](#mice).
 > Windows and Linux are newer and less tried than macOS. Keyboards are not supported yet.
 > Shortcuts assume a U.S. keyboard for now: where letters sit elsewhere, as on French and German
 > keyboards, some press the wrong one.
+
+## Install
+
+Download Musubi from the [latest release](https://github.com/musubi-industries/musubi/releases/latest).
+
+**macOS 13 or later, Apple silicon:** open the `.dmg` and drag Musubi into Applications. Musubi is
+not signed with an Apple developer account, so macOS blocks it the first time: open it once, then
+choose **Open Anyway** in System Settings → Privacy & Security. Musubi then asks to be allowed to
+press keys, and macOS asks for that again after each update.
+
+**Windows:** unzip `x64`, or `arm64` on an ARM computer, and run `musubi.exe`. It is not signed
+either: if Windows warns, choose **More info**, then **Run anyway**.
+
+**Linux:** for `x86_64`, or `aarch64` on an ARM computer.
+
+| System | File | Install |
+| --- | --- | --- |
+| Debian 12, Ubuntu 22.04 or later | `.deb` | `sudo apt install ./musubi_*.deb` |
+| Fedora, openSUSE | `.rpm` | `sudo dnf install ./musubi-*.rpm` or `sudo zypper install ./musubi-*.rpm` |
+| Arch, CachyOS | `.tar.zst`, `PKGBUILD` and `musubi.install`, in one folder | `makepkg -si` |
+
+`SHA256SUMS.txt` has every file's checksum.
 
 ## What it does today
 
@@ -106,7 +128,7 @@ the app, the release notes and releases. `just hardware` opens the window with e
 mouse simulated and connected, to try it without owning them. [just](https://github.com/casey/just) is a small command
 runner (`brew install just` or `cargo install just`); CI runs the scripts it calls directly.
 
-## Try it (macOS)
+## Build it (macOS)
 
 ```sh
 packaging/macos/bundle.sh "<code-signing identity>"   # builds and installs /Applications/Musubi.app
@@ -118,7 +140,7 @@ Privacy & Security. Signing every build with the same identity keeps that
 permission. Without a terminal, its log goes to `musubi.log` beside the settings
 (`~/Library/Application Support/Musubi`).
 
-## Try it (Windows)
+## Build it (Windows)
 
 ```sh
 cargo run --release -p musubi-desktop
@@ -127,7 +149,7 @@ cargo run --release -p musubi-desktop
 Nothing to allow first. Windows does not let Musubi press keys in a window running as
 administrator unless Musubi runs as administrator too.
 
-## Try it (Linux)
+## Build it (Linux)
 
 ```sh
 sudo cp packaging/linux/70-musubi.rules /etc/udev/rules.d/
@@ -143,8 +165,8 @@ xkbcommon, Wayland and Vulkan development packages (the list is in
 `packaging/linux/build.sh` builds the packages: an RPM for Fedora and openSUSE, a `.deb`
 for Debian and Ubuntu, and a tarball that `packaging/linux/arch/PKGBUILD` installs on
 Arch, each with the rule, a menu entry and the icon. It needs `cargo install
-cargo-generate-rpm cargo-deb`. Built on Debian 12, they run on systems with glibc 2.36 or
-newer.
+cargo-generate-rpm cargo-deb` and Python 3. Built on Debian 12, as the releases are, they run on
+systems with glibc 2.35 or newer.
 
 `cargo run -p musubi-agent -- --dry-run` runs the same agent in a terminal and
 prints what it would do, without a window. `--read` prints the mouse's own settings and
