@@ -416,8 +416,7 @@ impl MusubiWindow {
                     .children(self.foot_card(status, cx))
                     .child({
                         // The card says it already.
-                        let flagged =
-                            status.update_waiting && self.model.read(cx).offer().is_none();
+                        let flagged = status.update_waiting && self.offer_on_show(cx).is_none();
                         self.settings_row(flagged, cx)
                     })
                     .child(div().h(px(8.0))),

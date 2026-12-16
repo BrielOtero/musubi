@@ -16,7 +16,7 @@ use super::{
     MusubiWindow, Overlay, Tagged as _,
     frame::Choice,
     onigiri::{Expression, Play, Stretch},
-    teleport::Seat,
+    teleport::{self, Seat},
 };
 use crate::{
     assets::{Icon, icon},
@@ -47,6 +47,9 @@ const CARD_FOR: Duration = Duration::from_secs(15);
 /// The bar still empties smoothly redrawn this often; every frame for all of `CARD_FOR` would
 /// be waste.
 const BAR_REDRAW: Duration = Duration::from_millis(50);
+/// A newer version is offered once the window has been in front this long: sooner, its card
+/// and the onigiri's trip there would be half over before anyone looked.
+const LOOKED_AT_FOR: Duration = Duration::from_millis(700);
 const EDGE_WIDTH: f32 = 4.0;
 /// The light waits this long after the window first draws, so it runs on a window that has
 /// finished loading rather than through its first heavy frames.
@@ -411,11 +414,44 @@ impl MusubiWindow {
         )
     }
 
+    /// Lets the newer version be offered once the window has been looked at for a moment; from
+    /// then on its card stays, in front or not.
+    pub(super) fn keep_offer(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !teleport::in_front(window) {
+            self.in_front_since = None;
+            return;
+        }
+        let since = *self.in_front_since.get_or_insert_with(Instant::now);
+        let waiting = self
+            .model
+            .read(cx)
+            .offer()
+            .map(|(release, _)| release.version)
+            .filter(|version| self.offer_shown != Some(*version));
+        if let Some(version) = waiting {
+            match LOOKED_AT_FOR.checked_sub(since.elapsed()) {
+                Some(left) if !left.is_zero() => self.redraw_in(left, cx),
+                _ => self.offer_shown = Some(version),
+            }
+        }
+    }
+
+    /// The newer version its card shows.
+    pub(super) fn offer_on_show<'a>(
+        &self,
+        cx: &'a gpui::App,
+    ) -> Option<(&'a Release, &'a Delivery)> {
+        self.model
+            .read(cx)
+            .offer()
+            .filter(|(release, _)| self.offer_shown == Some(release.version))
+    }
+
     /// The card at the foot of the sidebar while a newer version waits: what it brings, and
     /// the one step left.
     pub(super) fn offer_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let l = self.lang;
-        let (release, delivery) = self.model.read(cx).offer()?;
+        let (release, delivery) = self.offer_on_show(cx)?;
         let title = l.t(match delivery {
             Delivery::Ready(_) => msg::OFFER_READY,
             Delivery::Downloading | Delivery::Installing => msg::OFFER_INSTALLING,
@@ -481,7 +517,7 @@ impl MusubiWindow {
     pub(super) fn seat(&self, sidebar: bool, cx: &gpui::App) -> Seat {
         let card = match &self.opening {
             Some(opening) if opening.card_in.is_some() => !opening.leaving,
-            _ => self.offer_closed.is_none() && self.model.read(cx).offer().is_some(),
+            _ => self.offer_closed.is_none() && self.offer_on_show(cx).is_some(),
         };
         if self.overlay == Overlay::WhatsNew {
             Seat::WhatsNew

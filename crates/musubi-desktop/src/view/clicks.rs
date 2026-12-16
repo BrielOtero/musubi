@@ -319,6 +319,9 @@ fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
             model.update_state = UpdateState::Available(release, delivery);
             cx.notify();
         });
+        bench.view.update(&mut bench.cx, |view, _| {
+            view.offer_shown = Version::parse(version)
+        });
         bench.rest();
     };
     offer(&mut bench, "9.0.0", Delivery::Downloading);
@@ -399,7 +402,16 @@ impl Bench {
         assert_eq!(seen, expected);
     }
 
+    /// A newer version, offered as it is once the window has been looked at for a moment.
     fn offer(&mut self) {
+        self.find_update();
+        self.view.update(&mut self.cx, |view, _| {
+            view.offer_shown = Version::parse("9.0.0");
+        });
+    }
+
+    /// A newer version ready to install, as the model finds it.
+    fn find_update(&mut self) {
         self.model.update(&mut self.cx, |model, cx| {
             let version = Version::parse("9.0.0").expect("a version");
             model.update_state = UpdateState::Available(
@@ -464,6 +476,31 @@ fn the_onigiri_waits_for_the_window_to_be_in_front_to_travel() {
     bench.cx.update(|window, _| window.activate_window());
     bench.hold(0.0);
     bench.assert_travels(Some(Seat::Home), Seat::Card);
+}
+
+#[test]
+fn an_update_found_behind_another_window_is_offered_a_moment_after_it_comes_to_the_front() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    bench.cx.deactivate_window();
+    bench.find_update();
+    std::thread::sleep(Duration::from_secs(1));
+    bench.turn();
+    assert!(bench.find("offer-card").is_none(), "nobody is looking");
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+
+    bench.cx.update(|window, _| window.activate_window());
+    bench.turn();
+    assert!(bench.find("offer-card").is_none(), "not at once");
+    let came = Instant::now();
+    bench.wait("the card", |bench| bench.find("offer-card").is_some());
+    assert!(came.elapsed() > Duration::from_millis(400), "time to look");
+    bench.wait("the onigiri on it", |bench| {
+        bench.onigiris() == [Seat::Card]
+    });
+
+    bench.cx.deactivate_window();
+    bench.turn();
+    assert!(bench.find("offer-card").is_some(), "it stays, once offered");
 }
 
 #[test]

@@ -269,6 +269,9 @@ pub struct MusubiWindow {
     /// Holds every animation timed by `since` this far in, for a test to look at.
     #[cfg(test)]
     held_at: Option<Duration>,
+    /// The newer version offered here, once the window had been in front for a while.
+    offer_shown: Option<crate::update::Version>,
+    in_front_since: Option<Instant>,
     /// When the card offering a newer version was closed, while it fades.
     offer_closed: Option<Instant>,
     /// When a redraw already asked for is due.
@@ -542,6 +545,8 @@ impl MusubiWindow {
             places: std::rc::Rc::default(),
             #[cfg(test)]
             held_at: None,
+            offer_shown: None,
+            in_front_since: None,
             offer_closed: None,
             redraw_at: Cell::new(None),
             window_height: plan::MIN_HEIGHT,
@@ -1563,6 +1568,7 @@ impl MusubiWindow {
             sidebar: shown * plan::SIDEBAR,
         });
         self.keep_opening(plan.shows_sidebar(), cx);
+        self.keep_offer(window, cx);
         self.send_onigiri(self.seat(plan.shows_sidebar(), cx), window);
         #[cfg(debug_assertions)]
         if scene::get("press").as_deref() == Some("install") {

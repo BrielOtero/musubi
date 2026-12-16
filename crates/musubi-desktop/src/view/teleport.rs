@@ -151,14 +151,10 @@ impl MusubiWindow {
             self.trip = Trip::resting(seat);
             return;
         }
-        #[cfg(debug_assertions)]
-        let held = super::scene::get("at").is_some();
-        #[cfg(not(debug_assertions))]
-        let held = false;
         if !self.trip.going(self.since(self.trip.started)) {
             self.trip = Trip::resting(self.trip.to);
         }
-        if window.is_window_active() || held {
+        if in_front(window) {
             self.trip.head_for(seat, self.since(self.trip.started));
         }
         if self.trip.going(self.since(self.trip.started)) {
@@ -245,6 +241,16 @@ impl MusubiWindow {
             .into_any_element(),
         )
     }
+}
+
+/// Whether the person can be looking at the window. A scene held at a moment is a still,
+/// taken wherever its window is.
+pub(super) fn in_front(window: &Window) -> bool {
+    #[cfg(debug_assertions)]
+    if super::scene::get("at").is_some() {
+        return true;
+    }
+    window.is_window_active()
 }
 
 /// Where the flight is, `x` of its time in: a curve that bends to the right going down, over
