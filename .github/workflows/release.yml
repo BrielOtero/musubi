@@ -226,7 +226,8 @@ jobs:
     # sysroot. In Debian 12, the oldest system supported: a program asks for the glibc it was
     # built with, or newer.
     runs-on: ${{ matrix.runner }}
-    container: debian:12
+    # Docker's official image, from a mirror: Docker Hub sometimes refuses GitHub's runners.
+    container: public.ecr.aws/docker/library/debian:12
     defaults:
       run:
         shell: bash
