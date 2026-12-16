@@ -137,9 +137,12 @@ jobs:
           lock=$(openssl rand -hex 16)
           security create-keychain -p "$lock" "$keychain"
           security unlock-keychain -p "$lock" "$keychain"
+          # macOS 26's codesign finds no identity in a keychain outside this list, even named.
+          security list-keychains -d user -s "$keychain" login.keychain-db
           printf %s "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/signing.p12"
           security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign >/dev/null
           security set-key-partition-list -S apple-tool:,apple: -s -k "$lock" "$keychain" >/dev/null
+          security find-identity -p codesigning "$keychain"
           codesign --force --keychain "$keychain" --sign "Musubi Releases" target/Musubi.app
           codesign --display --requirements - target/Musubi.app 2>&1 | grep -q 'certificate leaf = H"'
       - name: Check the app
