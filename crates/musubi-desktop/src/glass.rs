@@ -46,6 +46,39 @@ pub fn attach(window: &gpui::Window) {
     content.addSubview_positioned_relativeTo(&backdrop, NSWindowOrderingMode::Below, None);
 }
 
+/// Adds a blur of the desktop behind the window, under GPUI's view, at zero strength until
+/// `set_blur` raises it; `None` without a window.
+pub fn blur_behind(window: &gpui::Window) -> Option<Retained<NSVisualEffectView>> {
+    let mtm = MainThreadMarker::new()?;
+    let content = ns_window(window)?.contentView()?;
+    let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), content.bounds());
+    blur.setMaterial(NSVisualEffectMaterial::FullScreenUI);
+    blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    blur.setState(NSVisualEffectState::Active);
+    blur.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    blur.setAlphaValue(0.0);
+    content.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Below, None);
+    Some(blur)
+}
+
+/// How much of the blur `blur_behind` made shows, 0 to 1.
+pub fn set_blur(blur: &NSVisualEffectView, amount: f32) {
+    blur.setAlphaValue(f64::from(amount.clamp(0.0, 1.0)));
+    // Hidden, not only clear: a clear one is still blurred, and the screen with it.
+    blur.setHidden(amount <= 0.0);
+}
+
+/// Makes the window see-through and deaf to the pointer, or shows it again: AppKit draws only a
+/// window on screen, so one meant to be ready unseen is kept on screen this way.
+pub fn set_seen(window: &gpui::Window, seen: bool) {
+    if let Some(window) = ns_window(window) {
+        window.setAlphaValue(if seen { 1.0 } else { 0.0 });
+        window.setIgnoresMouseEvents(!seen);
+    }
+}
+
 /// Makes a window cover its whole screen, the menu bar and the Dock with it, without the frame,
 /// corners and shadow macOS gives windows.
 pub fn cover_screen(window: &gpui::Window) {

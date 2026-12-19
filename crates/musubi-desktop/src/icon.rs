@@ -393,6 +393,11 @@ fn mark(pixels: u32, rim: bool, face: Option<&Face>) -> Vec<u8> {
     })
 }
 
+/// The mark without a face, as RGBA, its box filling `pixels`: the opening draws the face.
+pub(crate) fn bare_mark(pixels: u32) -> Vec<u8> {
+    mark(pixels, false, None)
+}
+
 pub fn mark_png(pixels: u32, rim: bool) -> Result<Vec<u8>, png::EncodingError> {
     png(&mark(pixels, rim, None), pixels)
 }

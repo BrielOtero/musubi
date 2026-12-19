@@ -25,6 +25,21 @@ pub const EASE_IN_OUT: Curve = Curve::new(0.77, 0.0, 0.175, 1.0);
 /// which `EASE_OUT` would throw most of the way at once.
 pub const SOFT_OUT: Curve = Curve::new(0.25, 0.1, 0.35, 1.0);
 
+/// How far `t` is from `from` to `to`, held between 0 and 1.
+pub fn span(t: f32, from: f32, to: f32) -> f32 {
+    ((t - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// From `a` to `b` by `t`, not held: past 1 it goes on past `b`.
+pub fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Eased in and out (smoothstep), for `k` from 0 to 1.
+pub fn smooth(k: f32) -> f32 {
+    k * k * (3.0 - 2.0 * k)
+}
+
 /// How far along a quick spring is, 0 to 1, `seconds` after it lets go: stiffness 500,
 /// damping 25 and mass 1, so it passes its mark by about 12 % and settles within
 /// `SPRING_SETTLES`.
