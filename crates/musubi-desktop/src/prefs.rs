@@ -14,20 +14,7 @@ use crate::{
     update::{self, Channel},
 };
 
-/// Which system's manners the window follows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Style {
-    /// The system Musubi runs on.
-    #[default]
-    Automatic,
-    Mac,
-    Windows,
-    Kde,
-    Gnome,
-}
-
-/// A style with Automatic worked out.
+/// Which system's manners the window follows: always the one it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
     Mac,
@@ -49,7 +36,6 @@ pub enum Theme {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    pub style: Style,
     pub theme: Theme,
     pub language: Language,
     /// Any mouse's controls pressed so far, one bit each: where the system does not say which
@@ -93,7 +79,6 @@ pub struct Saved {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            style: Style::default(),
             theme: Theme::default(),
             language: Language::default(),
             any_mouse_seen: 0,
@@ -137,33 +122,9 @@ impl Saved {
     }
 }
 
-impl Style {
-    pub const ALL: [Style; 5] = [
-        Style::Automatic,
-        Style::Mac,
-        Style::Windows,
-        Style::Kde,
-        Style::Gnome,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Style::Automatic => "Automatic",
-            Style::Mac => "macOS",
-            Style::Windows => "Windows 11",
-            Style::Kde => "KDE Plasma",
-            Style::Gnome => "GNOME",
-        }
-    }
-
-    pub fn look(self) -> Look {
-        match self {
-            Style::Automatic => system_look(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()),
-            Style::Mac => Look::Mac,
-            Style::Windows => Look::Windows,
-            Style::Kde => Look::Kde,
-            Style::Gnome => Look::Gnome,
-        }
+impl Look {
+    pub fn of_this_system() -> Self {
+        system_look(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref())
     }
 }
 
@@ -307,7 +268,6 @@ mod tests {
     fn chosen() -> Saved {
         Saved {
             prefs: Prefs {
-                style: Style::Windows,
                 theme: Theme::Light,
                 language: Language::from_tag("es"),
                 any_mouse_seen: musubi_core::any_mouse::BACK,
@@ -361,9 +321,8 @@ mod tests {
     fn a_start_leaves_a_file_it_cannot_read_as_it_is() {
         let path = scratch();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // As a newer build might write it: a style this build does not know.
-        let newer =
-            r#"{"style": "visionos", "theme": "dark", "language": "es", "last_version": "0.4.0"}"#;
+        // As a newer build might write it: a theme this build does not know.
+        let newer = r#"{"theme": "sepia", "language": "es", "last_version": "0.4.0"}"#;
         fs::write(&path, newer).unwrap();
         let started = start(&path, "0.3.0", None, false);
         assert!(started.unreadable);
@@ -495,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_follows_this_system() {
+    fn the_look_is_this_system_s() {
         let expected = if cfg!(target_os = "macos") {
             Look::Mac
         } else if cfg!(windows) {
@@ -503,8 +462,7 @@ mod tests {
         } else {
             linux_look(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref())
         };
-        assert_eq!(Style::Automatic.look(), expected);
-        assert_eq!(Style::Kde.look(), Look::Kde);
+        assert_eq!(Look::of_this_system(), expected);
     }
 
     #[test]

@@ -57,9 +57,9 @@ either: if Windows warns, choose **More info**, then **Run anyway**.
 - **A menu-bar app** with a native menu, Liquid Glass on macOS, and a guided permission
   setup. It keeps working with its window closed, can open at login in the background, and
   can hide its icon; opening Musubi again brings its window back.
-- **One window that looks native everywhere:** the same layout in the style of macOS,
-  Windows 11, KDE Plasma or GNOME (the running system's by default), light or dark, in
-  English or Spanish. Settings opens in a window of its own from the sidebar, the menu, or
+- **One window that looks native everywhere:** the same layout in the style of the system
+  it runs on (macOS, Windows 11, KDE Plasma or GNOME), light or dark, in English or
+  Spanish. Settings opens in a window of its own from the sidebar, the menu, or
   ⌘, (Ctrl+, elsewhere); the sidebar hides with ⌃⌘S (Ctrl+B elsewhere).
 
 ## Mice

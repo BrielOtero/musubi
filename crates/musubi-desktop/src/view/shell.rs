@@ -33,8 +33,6 @@ const ROW: f32 = 30.0;
 pub(super) enum Menu {
     Devices,
     Profiles,
-    /// Settings' choice of style.
-    Style,
     /// Settings' choice of language.
     Language,
 }
@@ -346,7 +344,7 @@ impl MusubiWindow {
                 chrome + plan::TOOLBAR - 6.0,
                 Edge::Right(16.0),
             ),
-            (Menu::Style | Menu::Language, _) => return self.choice_menu(menu, cx),
+            (Menu::Language, _) => return self.choice_menu(menu, cx),
         };
         Some(self.floating_menu(menu, MENU_WIDTH, top, edge, items, cx))
     }

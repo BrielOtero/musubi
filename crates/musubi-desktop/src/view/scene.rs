@@ -10,8 +10,9 @@
 //! already.
 //!
 //! Settings: `open=settings` opens its window as well, at `section=general|appearance|
-//! shortcuts|permissions|about`, with `menu=style|language` dropped open. `access=allowed|denied|
-//! dry-run` sets what the sidebar's foot and Permissions say about pressing keys.
+//! shortcuts|permissions|about`, with `menu=language` dropped open. `access=allowed|denied|
+//! dry-run` sets what the sidebar's foot and Permissions say about pressing keys. `tray=menu`
+//! opens Windows' tray menu mid-screen.
 //!
 //! Updates: `update=idle|checking|uptodate|failed` sets the check's state in About and updates,
 //! and `downloading|ready|installing|by-hand|not-installed` that of a newer version, which the
@@ -33,7 +34,7 @@ use super::{Mode, Slot};
 use crate::{
     install::Staged,
     model::{Delivery, UpdateState},
-    prefs::{Prefs, Style, Theme},
+    prefs::{Look, Prefs, Theme},
     update::{self, Release, Version},
 };
 
@@ -70,15 +71,19 @@ pub(super) fn sidebar_by_hand() {
     SIDEBAR_BY_HAND.store(true, Ordering::Relaxed);
 }
 
-/// The saved preferences with the scene's look, theme and `sidebar=hidden|shown` over them.
-pub(super) fn prefs(mut prefs: Prefs) -> Prefs {
-    match get("look").as_deref() {
-        Some("mac") => prefs.style = Style::Mac,
-        Some("windows") => prefs.style = Style::Windows,
-        Some("kde") => prefs.style = Style::Kde,
-        Some("gnome") => prefs.style = Style::Gnome,
-        _ => {}
+/// Another system's look a scene's `look=mac|windows|kde|gnome` asks for.
+pub(crate) fn look() -> Option<Look> {
+    match get("look").as_deref()? {
+        "mac" => Some(Look::Mac),
+        "windows" => Some(Look::Windows),
+        "kde" => Some(Look::Kde),
+        "gnome" => Some(Look::Gnome),
+        _ => None,
     }
+}
+
+/// The saved preferences with the scene's theme and `sidebar=hidden|shown` over them.
+pub(super) fn prefs(mut prefs: Prefs) -> Prefs {
     match get("theme").as_deref() {
         Some("light") => prefs.theme = Theme::Light,
         Some("dark") => prefs.theme = Theme::Dark,
@@ -89,6 +94,7 @@ pub(super) fn prefs(mut prefs: Prefs) -> Prefs {
         && !STEPPED.load(Ordering::Relaxed)
     {
         prefs.setup = crate::prefs::Setup::Step(step);
+        prefs.steps_round = 0;
     }
     match get("sidebar").as_deref() {
         _ if SIDEBAR_BY_HAND.load(Ordering::Relaxed) => {}
