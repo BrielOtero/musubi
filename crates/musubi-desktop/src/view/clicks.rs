@@ -346,8 +346,9 @@ fn about_and_whats_new_in_settings_each_show_their_own_onigiri() {
     bench.rest();
     assert_eq!(bench.onigiris(), [Seat::Home]);
     bench.show(|view, cx| view.open_whats_new_running(None, cx));
-    bench.rest();
-    assert_eq!(bench.onigiris(), [Seat::Home, Seat::WhatsNew]);
+    bench.wait("What's new with its onigiri", |bench| {
+        bench.onigiris() == [Seat::Home, Seat::WhatsNew]
+    });
 }
 
 #[test]
@@ -374,12 +375,10 @@ fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
     bench.assert_inside("offer-install", DOCKED, "the smallest window");
     assert_eq!(bench.onigiris(), [Seat::Home], "none on the card");
     bench.click("offer-whats-new");
-    bench.rest();
-    assert_eq!(
-        bench.onigiris(),
-        [Seat::Home, Seat::WhatsNew],
-        "one in each place"
-    );
+    // One in each place, once What's new has come in: on a slow machine it takes a while.
+    bench.wait("What's new with its onigiri", |bench| {
+        bench.onigiris() == [Seat::Home, Seat::WhatsNew]
+    });
     bench.show(|view, cx| view.close_whats_new(cx));
     // Nothing is unpacked behind it, so it cannot go in and is left to be downloaded.
     bench.click("offer-install");
