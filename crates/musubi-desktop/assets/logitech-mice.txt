@@ -1,0 +1,92 @@
+# Logitech mice with a picture: folder, kind (options or gaming), view, the last four
+# hex digits of each product id, then the names, split by |. Made by
+# scripts/logitech-mice.py from the mirror's index.json; not by hand.
+g203 gaming top c084 G102
+g203_lightsync gaming top aafd G203 Lightsync
+g302 gaming top aab5 G302
+g303 gaming top aab6 G303
+g303_wireless gaming top 409e G303 Shroud Edition
+g304x gaming top 40bc,abe5,c0a7 G304 X LIGHTSPEED|G304 X LIGHTSPEED Wireless Gaming Mouse
+g305 gaming top 4074 G305
+g305_x gaming top 40bb,ab37,b046,c0a4 G305 X SUPERLIGHT|G305 X SUPERLIGHT Wireless Mouse
+g309 gaming top 40b1,b03c G309 LIGHTSPEED|G309 LIGHTSPEED Wireless Gaming Mouse
+g402 gaming top aab4 G402
+g403_hero gaming top aaf2 G403 Hero
+g403_wired gaming top c083 G403
+g403_wireless gaming top 405d G403
+g502_core gaming top c07d G502
+g502_hero gaming top aae6,c08b G502 HERO|G502 Hero Gaming Mouse
+g502_wireless gaming top 407f G502 Lightspeed
+g502x gaming top c099 G502 X|G502 X Gaming Mouse
+g502x_lightspeed gaming top 409f,c098 G502 X LIGHTSPEED|G502 X LIGHTSPEED Wireless Gaming Mouse
+g502x_plus gaming top 4099,c095 G502 X PLUS|G502 X PLUS Wireless Gaming Mouse
+g502x_wl gaming top 40b2,abd2,c09e G502 X PLUS MILLENNIUM FALCON™|G502 X PLUS MILLENNIUM FALCON™ Wireless Gaming Mouse
+g600 gaming top c24a G600|G600 MMO Gaming Mouse
+g602 gaming top c537 G602|G602 Wireless Gaming Mouse
+g603 gaming top 406c G603
+g604 gaming top 4085 G604 Lightspeed
+g703 gaming top 4070 G703
+g703_hero gaming top 4086 G703 Lightspeed
+g705 gaming top 409d,ab10,b02e,c096 G705|G705 Garnet
+g900 gaming top 4053 G900
+g903 gaming top 4067 G903
+g903_hero gaming top 4087 G903 Lightspeed
+m185 gaming top 4091 Wireless Mouse
+m187 gaming top 4054 Wireless Mouse
+m240_silent gaming top b03a M240 Silent
+m240_silent_for_business gaming top b03b M240 Silent for Business
+m280 options top 4040,4057,4058 M275/M280/M320/M330/M331|Wireless Mouse M280/320/275
+m310 gaming top 4055 Wireless Mouse
+m325 gaming top 4094 M325|Wireless Mouse M325
+m335 options top 4050 M335|Wireless Mouse M335
+m336 options top b014 M336/M337/M535|Bluetooth Mouse M336/M337/M535
+m337 options top b016 M336 / M337 / M535|Bluetooth Mouse M336/M337/M535
+m500s gaming top c093 M500s|Advanced Corded Mouse M500s
+m510 gaming top 4051 M510|Wireless Mouse M510
+m545_m546 options top 4052 M545/M546
+m575_for_business options top b02f Ergo M575 for Business|ERGO M575 Trackball for Business
+m585 options top b01b M585/M590|M585/M590 Multi-Device Mouse
+m705_lcc options angled 101b M705
+m720_triathlon options angled b015 M720 TRIATHLON|M720 Triathlon Multi-Device Mouse
+mx518 gaming top c08e MX518
+mx_anywhere gaming top 1017 MX Anywhere
+mx_anywhere_2 options top b013 MX Anywhere 2|Wireless Mouse MX Anywhere 2
+mx_anywhere_2_cr options top b01f MX Anywhere 2|Wireless Mouse MX Anywhere 2
+mx_anywhere_2_restage options top b018 MX Anywhere 2|Wireless Mouse MX Anywhere 2
+mx_anywhere_2s options top b01a MX Anywhere 2S|Wireless Mouse MX Anywhere 2S
+mx_anywhere_3 options angled b025 MX Anywhere 3
+mx_anywhere_3_for_business options angled b02d MX Anywhere 3 for Business|MX AnyWhere 3 for Business
+mx_anywhere_3s options angled b037 MX Anywhere 3S
+mx_anywhere_3s_for_business options angled b038 MX Anywhere 3S for Business|MX AnyWhere 3S for Business
+mx_master options angled b012 MX Master|Wireless Mouse MX Master
+mx_master_2s options angled b019 MX Master 2S|Wireless Mouse MX Master 2S
+mx_master_3 options angled b023 MX Master 3|Wireless Mouse MX Master 3
+mx_master_3_for_business options angled b028 MX Master 3 B|MX Master 3 for Business
+mx_master_3s options angled b034,b043 MX Master 3S|Wireless Mouse MX Master 3S
+mx_master_3s_for_business options angled b035,b044 MX Master 3s for Business
+mx_master_4 options angled b042 MX Master 4|Wireless Mouse MX Master 4
+mx_master_4_for_business options angled b048 MX Master 4 for Business
+mx_master_cr options angled b01e MX Master|Wireless Mouse MX Master
+mx_master_restage options angled b017 MX Master|Wireless Mouse MX Master
+mx_vertical options top b020 MX Vertical|Wireless Mouse MX Vertical
+mx_vertical_mini options top b031 LIFT|Wireless LIFT MOUSE
+mx_vertical_mini_for_business options top b033 LIFT for Business|Wireless LIFT MOUSE For Business
+pebble_mouse_2_m350s options top b036 Pebble Mouse 2 M350s
+performance_mx options angled 101a Performance MX
+pop_mouse options top b030 POP Mouse|Pop Mouse
+pro_2_wireless_mouse gaming top 40a8,ab1b,c09a PRO 2 LIGHTSPEED|PRO 2 Wireless Mouse
+pro_mouse gaming top c085 PRO
+pro_mouse_hero gaming top aae7 PRO Hero
+pro_wireless_mouse gaming top 4079 PRO Wireless
+pro_x_2_compact_wireless_mouse gaming top 40b7,ab35,c09f PRO X SUPERLIGHT 2c|PRO X SUPERLIGHT 2c Wireless Mouse
+pro_x_2_superstrike_wireless_mouse gaming top 40bd,ab39,c0a8 PRO X2 SUPERSTRIKE|PRO X2 SUPERSTRIKE Wireless Mouse
+pro_x_2_wireless_mouse gaming top 40a9,ab1c,c09b PRO X SUPERLIGHT 2|PRO X SUPERLIGHT 2 Wireless Mouse
+pro_x_r_wireless_mouse gaming top 40b8,ab36,c0a0 PRO X SUPERLIGHT 2 DEX|PRO X SUPERLIGHT 2 DEX Wireless Mouse
+pro_x_wireless_mouse gaming top 4093,ab00,c094 PRO X SUPERLIGHT
+signature_ai_edition_m750 options angled b040 Signature AI Edition M750
+signature_m550 options top b02b Signature M550 L
+signature_m650 options angled b02a Signature M650 L
+signature_m650_for_business options angled b032 Signature M650 For Business
+signature_m750 options angled b02c Signature Plus M750 L
+signature_plus_m750_l_for_business options angled b03d Signature Plus M750 L For Business
+signature_wired_m520_l_for_business options top c0a2 Signature Wired M520 L for Business

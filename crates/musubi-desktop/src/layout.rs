@@ -2,6 +2,11 @@
 //! from the top left). The ProArt MD301's dots were measured on ASUS's render; a Logitech
 //! mouse's come with its render, as markers (`renders`).
 
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
+
 use crate::renders;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,15 +99,144 @@ pub enum Picture {
     Generic,
     /// The same with back and forward buttons, where Musubi has found one.
     GenericSided,
-    /// A Logitech depot's buttons render, by its folder in `assets/renders.txt`.
+    /// An Options+ depot's buttons render, by its folder in `assets/logitech-mice.txt`.
     Logitech(&'static str),
-    /// A G HUB depot's render from above, by its folder in `assets/renders.txt`.
+    /// A G HUB depot's render from above, by its folder in `assets/logitech-mice.txt`.
     LogitechGaming(&'static str),
 }
 
-/// The Signature M650, plain enough to stand in for a Logitech mouse without a render of its
-/// own.
-const STAND_IN: &str = "signature_m650";
+/// A Logitech mouse with a picture, as `assets/logitech-mice.txt` lists it.
+struct Known {
+    folder: &'static str,
+    /// G HUB's depot, which marks buttons by number; else Options+'s, by name.
+    gaming: bool,
+    view: View,
+    /// The last four hex digits of each product id.
+    models: Vec<u16>,
+    names: Vec<&'static str>,
+}
+
+fn known() -> &'static [Known] {
+    static KNOWN: LazyLock<Vec<Known>> =
+        LazyLock::new(|| parse_known(include_str!("../assets/logitech-mice.txt")));
+    &KNOWN
+}
+
+/// `folder kind view models names`: models split by commas, names by `|`.
+fn parse_known(text: &'static str) -> Vec<Known> {
+    text.lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut fields = line.splitn(5, ' ');
+            let folder = fields.next()?;
+            let gaming = match fields.next()? {
+                "gaming" => true,
+                "options" => false,
+                _ => return None,
+            };
+            let view = match fields.next()? {
+                "top" => View::Top,
+                "angled" => View::Angled,
+                _ => return None,
+            };
+            let models = fields
+                .next()?
+                .split(',')
+                .filter_map(|model| u16::from_str_radix(model, 16).ok())
+                .collect();
+            let names = fields.next()?.split('|').collect();
+            Some(Known {
+                folder,
+                gaming,
+                view,
+                models,
+                names,
+            })
+        })
+        .collect()
+}
+
+/// The product ids each mouse connected this session reported, by its settings id: the name
+/// alone does not tell a PRO X Superlight from a PRO X Superlight 2.
+static MODELS: LazyLock<Mutex<HashMap<String, Vec<u16>>>> = LazyLock::new(Mutex::default);
+
+pub fn note_models(device: &str, models: &[u16]) {
+    if !models.is_empty() {
+        MODELS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(device.to_owned(), models.to_vec());
+        // Only after letting go of `MODELS`, which `look_up` takes while `FOUND` is held.
+        FOUND
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(device);
+    }
+}
+
+/// `logitech`'s answer for each device asked about: windows ask many times a frame, and each
+/// answer weighs every listed name.
+static FOUND: LazyLock<Mutex<HashMap<String, Option<&'static Known>>>> =
+    LazyLock::new(Mutex::default);
+
+/// The listed mouse a Logitech device is: by product id, else by a listed name its name holds,
+/// an exact match first, then the longest, so "G203 LIGHTSYNC" is not taken for a G203.
+fn logitech(device: &str) -> Option<&'static Known> {
+    let found = |cache: &mut HashMap<String, Option<&'static Known>>| {
+        *cache
+            .entry(device.to_owned())
+            .or_insert_with(|| look_up(device))
+    };
+    found(
+        &mut FOUND
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
+fn look_up(device: &str) -> Option<&'static Known> {
+    let name = device.strip_prefix("Logitech:")?.to_lowercase();
+    let models = MODELS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(device)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(found) = known()
+        .iter()
+        .find(|mouse| mouse.models.iter().any(|model| models.contains(model)))
+    {
+        return Some(found);
+    }
+    // The G102 is the G203 under another name, and the depots list the plain one as G102.
+    let names = [name.replace("g102", "g203"), name.replace("g203", "g102")];
+    // Backwards, so of names alike the first listed wins: the base model before its variants.
+    known()
+        .iter()
+        .rev()
+        .flat_map(|mouse| {
+            mouse
+                .names
+                .iter()
+                .map(move |listed| (mouse, listed.to_lowercase()))
+        })
+        .filter_map(|(mouse, listed)| {
+            let exact = names.contains(&listed);
+            names
+                .iter()
+                .any(|name| holds(name, &listed))
+                .then_some((mouse, (exact, listed.len())))
+        })
+        .max_by_key(|(_, rank)| *rank)
+        .map(|(mouse, _)| mouse)
+}
+
+/// Whether `listed` is whole words of `name`, so "pro" is in "pro x" but not "prodigy".
+fn holds(name: &str, listed: &str) -> bool {
+    let name: Vec<&str> = name.split_whitespace().collect();
+    let listed: Vec<&str> = listed.split_whitespace().collect();
+    !listed.is_empty() && name.windows(listed.len()).any(|words| words == listed)
+}
 
 impl Picture {
     /// ASUS's eStore renders the ProArt from three sides; Logi's depots ship one buttons
@@ -111,8 +245,12 @@ impl Picture {
         match self {
             Self::ProArt => &[View::Top, View::Angled, View::Side],
             Self::Generic | Self::GenericSided => &[View::Top],
-            Self::Logitech(_) => &[View::Angled],
-            Self::LogitechGaming(_) => &[View::Top],
+            Self::Logitech(folder) | Self::LogitechGaming(folder) => {
+                match known().iter().find(|mouse| mouse.folder == folder) {
+                    Some(mouse) if mouse.view == View::Angled => &[View::Angled],
+                    _ => &[View::Top],
+                }
+            }
         }
     }
 
@@ -121,37 +259,17 @@ impl Picture {
         self.views().first().copied().unwrap_or(View::Angled)
     }
 
+    /// A Logitech mouse missing from the list is drawn plain rather than as another model,
+    /// whose buttons would sit where its own are not.
     pub fn of(device: &str) -> Self {
         if device.starts_with("ASUS:") {
             return Self::ProArt;
         }
-        if device == musubi_devices::ANY_MOUSE {
-            return Self::Generic;
+        match logitech(device) {
+            Some(mouse) if mouse.gaming => Self::LogitechGaming(mouse.folder),
+            Some(mouse) => Self::Logitech(mouse.folder),
+            None => Self::Generic,
         }
-        let name = device.to_lowercase();
-        // The G102 is the G203 under another name, Prodigy and LIGHTSYNC alike.
-        let gaming = [
-            ("g203 lightsync", "g203_lightsync"),
-            ("g102 lightsync", "g203_lightsync"),
-            ("g203", "g203"),
-            ("g102", "g203"),
-        ]
-        .into_iter()
-        .find(|(model, _)| device.starts_with("Logitech:") && name.contains(model));
-        if let Some((_, depot)) = gaming {
-            return Self::LogitechGaming(depot);
-        }
-        let depot = [
-            ("mx master 4", "mx_master_4"),
-            ("mx master 3s", "mx_master_3s"),
-            ("mx master 3", "mx_master_3"),
-            ("mx master 2s", "mx_master_2s"),
-            ("mx master", "mx_master"),
-        ]
-        .into_iter()
-        .find(|(model, _)| device.starts_with("Logitech:") && name.contains(model))
-        .map_or(STAND_IN, |(_, depot)| depot);
-        Self::Logitech(depot)
     }
 }
 
@@ -303,9 +421,14 @@ pub fn controls(device: &str, reported: &[&'static str]) -> Vec<Spot> {
             spots.sort_by_key(|spot| PROART_ORDER.iter().position(|name| *name == spot.name));
             spots
         }
-        Picture::Logitech(folder) => {
-            let picture = Picture::Logitech(folder);
-            with_unmarked(spots(device, picture.first_view()), reported)
+        // A Logitech mouse's own list says what it has, its picture only where. Drawn plain, it
+        // keeps only the plain mouse's spots it has, not the tilt wheel and buttons it may lack.
+        picture if device.starts_with("Logitech:") => {
+            let mut marked = spots(device, picture.first_view());
+            if picture == Picture::Generic {
+                marked.retain(|spot| reported.contains(&spot.name));
+            }
+            with_unmarked(marked, reported)
         }
         picture => spots(device, picture.first_view()),
     }
@@ -424,7 +547,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_control_the_stand_in_picture_does_not_mark_is_still_listed() {
+    fn a_logitech_mouse_missing_from_the_list_shows_only_what_it_has() {
+        let reported = ["Left", "Right", "Middle", "Back", "Forward"];
+        let names: Vec<&str> = controls("Logitech:Prodigy 9000", &reported)
+            .iter()
+            .map(|spot| spot.name)
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        let mut expected = reported.to_vec();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected, "{names:?}");
+    }
+
+    #[test]
+    fn a_control_its_picture_does_not_mark_is_still_listed() {
         let marked = placed(&[("Middle", 50.0, 20.0), ("Back", 20.0, 50.0)], 1.0);
         let listed = with_unmarked(marked.clone(), &["Middle", "Mode shift", "Back"]);
         let names: Vec<&str> = listed.iter().map(|spot| spot.name).collect();
@@ -462,12 +599,12 @@ mod tests {
     }
 
     #[test]
-    fn each_mx_master_shows_its_own_render_and_others_the_stand_in() {
+    fn each_logitech_mouse_shows_its_own_render_and_one_unlisted_a_plain_mouse() {
         for (id, picture) in [
             ("Logitech:MX Master 3S", Picture::Logitech("mx_master_3s")),
             (
                 "Logitech:MX Master 3s for Business",
-                Picture::Logitech("mx_master_3s"),
+                Picture::Logitech("mx_master_3s_for_business"),
             ),
             (
                 "Logitech:MX Master 3 for Mac",
@@ -479,7 +616,12 @@ mod tests {
                 Picture::Logitech("mx_master"),
             ),
             ("Logitech:MX Master 4", Picture::Logitech("mx_master_4")),
-            ("Logitech:MX Anywhere 3S", Picture::Logitech(STAND_IN)),
+            (
+                "Logitech:MX Anywhere 3S",
+                Picture::Logitech("mx_anywhere_3s"),
+            ),
+            ("Logitech:PRO X", Picture::LogitechGaming("pro_mouse")),
+            ("Logitech:Prodigy 9000", Picture::Generic),
             (
                 "Logitech:G203 Prodigy Gaming Mouse",
                 Picture::LogitechGaming("g203"),
@@ -497,6 +639,39 @@ mod tests {
         ] {
             assert_eq!(Picture::of(id), picture, "{id}");
         }
+    }
+
+    #[test]
+    fn a_mouse_s_product_ids_tell_apart_models_that_share_a_name() {
+        let id = "Logitech:PRO X (product ids test)";
+        assert_eq!(Picture::of(id), Picture::LogitechGaming("pro_mouse"));
+        note_models(id, &[0x4093]);
+        assert_eq!(
+            Picture::of(id),
+            Picture::LogitechGaming("pro_x_wireless_mouse")
+        );
+        assert_eq!(view_of(id, View::Angled), View::Top);
+    }
+
+    #[test]
+    fn the_list_has_the_mice_musubi_showed_before_and_every_line_reads() {
+        let text = include_str!("../assets/logitech-mice.txt");
+        let lines = text.lines().filter(|line| !line.starts_with('#')).count();
+        assert_eq!(known().len(), lines);
+        for folder in [
+            "mx_master_3s",
+            "mx_master_4",
+            "signature_m650",
+            "g203",
+            "g203_lightsync",
+        ] {
+            assert!(
+                known().iter().any(|mouse| mouse.folder == folder),
+                "{folder}"
+            );
+        }
+        assert!(holds("pro x superlight", "pro x"));
+        assert!(!holds("prodigy", "pro"));
     }
 
     #[test]

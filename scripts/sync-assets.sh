@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Fetches the vendor renders Musubi shows, which are not ours to commit, into a git-ignored
-# folder the macOS bundle copies from. What to fetch, from where and each file's sha256 are
-# in crates/musubi-desktop/assets/renders.txt, which the app downloads from as well.
+# folder the macOS bundle copies from: the ProArt's only, as the Logitech mice's come to
+# 95 MB and the app downloads each when its mouse appears. What to fetch, from where and
+# each file's sha256 are in crates/musubi-desktop/assets/renders.txt, which the app
+# downloads from as well.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,6 +26,6 @@ while read -r folder name url want; do
   fi
   mv "$target.part" "$target"
   echo "fetched $folder/$name"
-done <"$manifest"
+done < <(sed '/^# Logitech mice: made by/q' "$manifest")
 
 echo "renders in $out"

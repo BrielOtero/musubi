@@ -1,5 +1,5 @@
-//! The renders the window shows, with the button markers Logitech's depots ship
-//! (`core_metadata.json`, or G HUB's `metadata.json`). The vendors' come from Musubi's install
+//! The renders the window shows, with the button markers Logitech's depots ship (kept as
+//! `markers.json`). The vendors' come from Musubi's install
 //! folder, else from the user's cache, where `fetch` downloads what `assets/renders.txt` pins
 //! and keeps smaller copies; the plain mouse's are built in.
 
@@ -167,8 +167,9 @@ fn files(
             };
             Some(("asus_proart_md301", side, None))
         }
-        Picture::Logitech(depot) => Some((depot, "side_core.png", Some("core_metadata.json"))),
-        Picture::LogitechGaming(depot) => Some((depot, "front_black.png", Some("metadata.json"))),
+        Picture::Logitech(folder) | Picture::LogitechGaming(folder) => {
+            Some((folder, "render.png", Some("markers.json")))
+        }
         Picture::Generic => Some((PLAIN, "plain.png", None)),
         Picture::GenericSided => Some((PLAIN, "sided.png", None)),
     }
