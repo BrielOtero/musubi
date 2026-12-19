@@ -13,7 +13,6 @@ use super::{
     frame::{self, Choice, MAC_BUTTONS_HEIGHT},
     plan,
     shell::{Edge, Menu},
-    teleport::Seat,
 };
 use crate::{
     assets::{Icon, icon},
@@ -141,22 +140,6 @@ impl MusubiWindow {
         let section = Some(self.section)
             .filter(|section| Section::SHOWN.contains(section))
             .unwrap_or_default();
-        let seat = if self.overlay == super::Overlay::WhatsNew {
-            Seat::WhatsNew
-        } else if section == Section::About {
-            Seat::Home
-        } else {
-            Seat::Away
-        };
-        self.send_onigiri(seat, window);
-        let held = seat != Seat::Away;
-        if self.model.read(cx).onigiri_in_settings != held {
-            let model = self.model.clone();
-            // Not while drawing the model.
-            cx.defer(move |cx| {
-                model.update(cx, |model, cx| model.hold_onigiri_in_settings(held, cx))
-            });
-        }
         let body = match section {
             Section::General => self.general(cx),
             Section::Appearance => self.appearance(&prefs, cx),
@@ -245,7 +228,6 @@ impl MusubiWindow {
                 root.children(self.choice_menu(menu, cx))
             })
             .children(self.overlay_layer(cx))
-            .children(self.onigiri_trip())
             .into_any_element()
     }
 

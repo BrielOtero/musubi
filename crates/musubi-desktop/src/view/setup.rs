@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement as _,
-    MouseButton, ParentElement as _, PathBuilder, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, rgb, size,
+    MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, point,
+    prelude::FluentBuilder as _, px, rgb, size, transparent_black,
 };
 use musubi_core::{Action, Binding, Direction, Gesture};
 
@@ -18,7 +18,7 @@ use super::{
     frame::TitleBar as _,
     ideas::{IDEAS, Idea},
     onigiri::{self, Expression},
-    teleport, updates,
+    updates,
 };
 use crate::{
     assets::{Icon, icon},
@@ -26,7 +26,7 @@ use crate::{
     layout,
     login::AtLogin,
     motion::mix,
-    motion::{self, Curve, EASE_OUT, Timing},
+    motion::{self, Curve, EASE_OUT, SOFT_OUT, Timing},
     prefs::{Look, Setup},
     rice::{self, HEAP, Stage, Tone},
 };
@@ -271,7 +271,7 @@ impl MusubiWindow {
                     move |_, _, _| {
                         // For the onigiri to leave from when the steps are over.
                         let mut seats = places.get();
-                        seats[teleport::Seat::Steps as usize] = Some(Bounds::centered_at(
+                        seats[super::seats::Seat::Steps as usize] = Some(Bounds::centered_at(
                             point(px(middle.0), px(middle.1)),
                             size(px(side), px(side)),
                         ));
@@ -592,7 +592,6 @@ impl MusubiWindow {
         let at_login = self.first.at_login;
         // Asked only on the last step: without it, login stays as it was.
         let asked = self.first.drawn == Some(DONE);
-        self.trip = teleport::Trip::from_steps();
         self.model.update(cx, |model, cx| {
             if asked && !model.dry_run && !matches!(model.open_at_login, AtLogin::Unavailable(_)) {
                 model.set_open_at_login(at_login, cx);
@@ -1169,7 +1168,7 @@ impl Scene {
                 rgb(THREAD)
             };
             window.paint_layer(whole, |window| {
-                teleport::paint_ring(point(px(at.0), px(at.1)), since, light, window);
+                paint_ring(point(px(at.0), px(at.1)), since, light, window);
                 for grain in (0..updates::GRAINS).filter_map(|i| updates::grain(i, since)) {
                     let place = (at.0 + grain.x * 1.5, at.1 + grain.y * 1.5);
                     let half = 6.0 * grain.opacity * self.stage.unit;
@@ -1348,6 +1347,46 @@ impl Scene {
                 rgb(0x1b6fe0),
             )
             .corner_radii(middle / 2.0),
+        );
+    }
+}
+
+/// How long the ring of light lasts where the mark lands, in milliseconds.
+const RING: f32 = 520.0;
+
+fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        a: color.a * alpha,
+        ..color
+    }
+}
+
+fn circle(centre: Point<Pixels>, radius: f32) -> Bounds<Pixels> {
+    Bounds::centered_at(centre, size(px(2.0 * radius), px(2.0 * radius)))
+}
+
+fn paint_disc(centre: Point<Pixels>, radius: f32, color: Rgba, window: &mut Window) {
+    window.paint_quad(fill(circle(centre, radius), color).corner_radii(px(radius)));
+}
+
+/// The burst's flash and ring, `since` ms after it goes off.
+fn paint_ring(centre: Point<Pixels>, since: f32, light: Rgba, window: &mut Window) {
+    let x = since / RING;
+    if (0.0..1.0).contains(&x) {
+        let out = EASE_OUT.at(x);
+        let faded = 1.0 - SOFT_OUT.at(x);
+        paint_disc(
+            centre,
+            12.0 + 22.0 * out,
+            with_alpha(light, 0.35 * faded),
+            window,
+        );
+        let radius = 10.0 + 54.0 * out;
+        window.paint_quad(
+            fill(circle(centre, radius), transparent_black())
+                .corner_radii(px(radius))
+                .border_widths(px(0.5 + 3.0 * faded))
+                .border_color(with_alpha(light, 0.8 * faded)),
         );
     }
 }

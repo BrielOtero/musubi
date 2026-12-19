@@ -6,17 +6,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, ClickEvent, Context, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Transformation, Window, canvas,
-    div, fill, linear_color_stop, linear_gradient, percentage, point, prelude::FluentBuilder as _,
-    px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Transformation, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, percentage, point, prelude::FluentBuilder as _, px,
 };
 
 use super::{
     MusubiWindow, Overlay, Tagged as _,
     frame::Choice,
     onigiri::{Expression, Play, Stretch},
-    teleport::{self, Seat},
+    seats::{self, Seat},
 };
 use crate::{
     assets::{Icon, icon},
@@ -48,13 +47,12 @@ const CARD_FOR: Duration = Duration::from_secs(15);
 /// be waste.
 const BAR_REDRAW: Duration = Duration::from_millis(50);
 /// A newer version is offered once the window has been in front this long: sooner, its card
-/// and the onigiri's trip there would be half over before anyone looked.
+/// would be half in before anyone looked.
 const LOOKED_AT_FOR: Duration = Duration::from_millis(700);
 const EDGE_WIDTH: f32 = 4.0;
 /// The light waits this long after the window first draws, so it runs on a window that has
 /// finished loading rather than through its first heavy frames.
 pub(super) const OPENING_SETTLE: Duration = Duration::from_millis(600);
-const CARD_MARK: f32 = 22.0;
 /// A panel over the window keeps this much of the window showing above and below it.
 const PANEL_MARGIN: f32 = 16.0;
 
@@ -62,12 +60,13 @@ pub(super) const GRAINS: usize = 12;
 /// Grains leave in four waves this far apart, in milliseconds, and fly this long.
 const GRAIN_STAGGER: f32 = 25.0;
 const GRAIN_FLIGHT: f32 = 900.0;
-pub(super) const GRAINS_LAST: f32 = 3.0 * GRAIN_STAGGER + GRAIN_FLIGHT;
+#[cfg(test)]
+const GRAINS_LAST: f32 = 3.0 * GRAIN_STAGGER + GRAIN_FLIGHT;
 
 /// What's new's sizes in points and timeline in milliseconds from its opening (DESIGN.md, Updates).
 mod popup {
     pub const WIDTH: f32 = 400.0;
-    /// As the onigiri lands (`teleport`).
+    /// Once the onigiri has hopped in.
     pub const FACE_AT: f32 = 700.0;
     pub const ROLL_AT: f32 = 520.0;
     pub const ROLL: f32 = 520.0;
@@ -417,7 +416,7 @@ impl MusubiWindow {
     /// Lets the newer version be offered once the window has been looked at for a moment; from
     /// then on its card stays, in front or not.
     pub(super) fn keep_offer(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !teleport::in_front(window) {
+        if !seats::in_front(window) {
             self.in_front_since = None;
             return;
         }
@@ -513,25 +512,6 @@ impl MusubiWindow {
         )
     }
 
-    /// Where the onigiri belongs now in the main window.
-    pub(super) fn seat(&self, sidebar: bool, cx: &gpui::App) -> Seat {
-        let card = match &self.opening {
-            Some(opening) if opening.card_in.is_some() => !opening.leaving,
-            _ => self.offer_closed.is_none() && self.offer_on_show(cx).is_some(),
-        };
-        if self.overlay == Overlay::WhatsNew {
-            Seat::WhatsNew
-        } else if !sidebar && self.palette.look != Look::Windows {
-            // On Windows its place is the title bar, which stays.
-            Seat::Toolbar
-        } else if card && sidebar {
-            // The card is in the sidebar: with it hidden on Windows, the title bar keeps it.
-            Seat::Card
-        } else {
-            Seat::Home
-        }
-    }
-
     fn close_offer(&mut self, cx: &mut Context<Self>) {
         if self.offer_closed.is_some() {
             return;
@@ -578,13 +558,6 @@ impl MusubiWindow {
             .gap(px(10.0))
             .px(px(2.0))
             .mb(px(6.0))
-            .child(self.onigiri_in(
-                Seat::Card,
-                &self.marks,
-                CARD_MARK,
-                Some((Expression::Happy, 1.0)),
-                Stretch::NONE,
-            ))
             .child(
                 div()
                     .flex_1()
@@ -698,7 +671,7 @@ impl MusubiWindow {
         self.open_whats_new(WhatsNew::available(release), cx);
     }
 
-    /// What's new: the onigiri lands in it and goes Happy, the version rolls in, then the highlights one after another. With reduced motion it simply appears.
+    /// What's new: the onigiri hops in it and goes Happy, the version rolls in, then the highlights one after another. With reduced motion it simply appears.
     pub(super) fn whats_new_popup(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(whats_new) = &self.whats_new else {
             return div().into_any_element();
@@ -1214,34 +1187,6 @@ pub(super) fn grain(index: usize, since: f32) -> Option<Grain> {
         turn: turn.to_radians(),
         opacity,
     })
-}
-
-/// A grain, 5 by 8 points, turned about its own centre.
-pub(super) fn paint_grain(centre: Point<Pixels>, grain: &Grain, rice: Rgba, window: &mut Window) {
-    const STEPS: u8 = 16;
-    let (sin, cos) = grain.turn.sin_cos();
-    let outline: Vec<Point<Pixels>> = (0..STEPS)
-        .map(|step| {
-            let angle = f32::from(step) / f32::from(STEPS) * std::f32::consts::TAU;
-            let (x, y) = (2.5 * angle.cos(), 4.0 * angle.sin());
-            centre
-                + point(
-                    px(grain.x + x * cos - y * sin),
-                    px(grain.y + x * sin + y * cos),
-                )
-        })
-        .collect();
-    let mut path = PathBuilder::fill();
-    path.add_polygon(&outline, true);
-    if let Ok(path) = path.build() {
-        window.paint_path(
-            path,
-            Rgba {
-                a: rice.a * grain.opacity,
-                ..rice
-            },
-        );
-    }
 }
 
 /// The light `t` into the opening: a soft band as tall as the window rising through it,

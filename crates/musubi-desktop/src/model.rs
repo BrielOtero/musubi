@@ -145,9 +145,6 @@ pub struct Model {
     pub window: Option<WindowHandle<MusubiWindow>>,
     /// The Settings window, while one is open.
     pub settings_window: Option<WindowHandle<MusubiWindow>>,
-    /// Whether the Settings window shows the onigiri: there is one in all, so the main window
-    /// then has none.
-    pub onigiri_in_settings: bool,
     /// Whether the opening is playing, whose mark lands in the main window once it is over.
     pub opening_playing: bool,
     /// Whether the system opens Musubi at login, as last read from it.
@@ -216,7 +213,6 @@ impl Model {
             prefs_unreadable: started.unreadable,
             window: None,
             settings_window: None,
-            onigiri_in_settings: false,
             opening_playing: false,
             open_at_login: crate::login::state(),
             update_state: UpdateState::Idle,
@@ -975,13 +971,6 @@ impl Model {
     pub fn set_opening_playing(&mut self, playing: bool, cx: &mut Context<Self>) {
         if self.opening_playing != playing {
             self.opening_playing = playing;
-            cx.notify();
-        }
-    }
-
-    pub fn hold_onigiri_in_settings(&mut self, held: bool, cx: &mut Context<Self>) {
-        if self.onigiri_in_settings != held {
-            self.onigiri_in_settings = held;
             cx.notify();
         }
     }

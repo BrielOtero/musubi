@@ -44,12 +44,12 @@ mod reporting;
 #[cfg(debug_assertions)]
 mod scene;
 mod scroll;
+mod seats;
 mod settings;
 mod settings_window;
 mod setup;
 mod shell;
 mod shortcut;
-mod teleport;
 mod updates;
 
 use frame::Choice;
@@ -278,8 +278,7 @@ pub struct MusubiWindow {
     /// What What's new shows, kept while it fades out.
     whats_new: Option<updates::WhatsNew>,
     first: setup::FirstSteps,
-    trip: teleport::Trip,
-    places: std::rc::Rc<Cell<teleport::Places>>,
+    places: std::rc::Rc<Cell<seats::Places>>,
     /// Holds every animation timed by `since` this far in, for a test to look at.
     #[cfg(test)]
     held_at: Option<Duration>,
@@ -329,8 +328,6 @@ pub struct MusubiWindow {
         allow(dead_code, reason = "macOS asks the window")
     )]
     forced_theme: Option<Theme>,
-    /// Whether the opening was playing over this window last frame.
-    under_opening: bool,
     /// The theme Mica was tinted with, and the system's then.
     #[cfg(windows)]
     tinted: Option<(bool, bool)>,
@@ -481,12 +478,6 @@ impl MusubiWindow {
             }),
         ];
         if matches!(kind, Kind::Settings(_)) {
-            // Its onigiri goes with it, back to the main window.
-            cx.on_release(|this: &mut Self, cx| {
-                this.model
-                    .update(cx, |model, cx| model.hold_onigiri_in_settings(false, cx));
-            })
-            .detach();
             // Back from System Settings, where opening at login may have been allowed.
             subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -568,10 +559,6 @@ impl MusubiWindow {
             opening_due: None,
             whats_new: None,
             first: setup::FirstSteps::new(),
-            trip: teleport::Trip::resting(match kind {
-                Kind::Main => teleport::Seat::Home,
-                Kind::Settings(_) => teleport::Seat::Away,
-            }),
             places: std::rc::Rc::default(),
             #[cfg(test)]
             held_at: None,
@@ -599,7 +586,6 @@ impl MusubiWindow {
             #[cfg(debug_assertions)]
             scene_played: false,
             forced_theme: None,
-            under_opening: false,
             #[cfg(windows)]
             tinted: None,
             motions: RefCell::new(Motions::new()),
@@ -1024,11 +1010,11 @@ impl MusubiWindow {
     pub(crate) fn onigiri_place(&self, cx: &gpui::App) -> Option<gpui::Bounds<gpui::Pixels>> {
         let seats = self.places.get();
         let seat = if matches!(self.prefs(cx).setup, Setup::Step(_)) {
-            teleport::Seat::Steps
+            seats::Seat::Steps
         } else {
-            teleport::Seat::Home
+            seats::Seat::Home
         };
-        seats[seat as usize].or(seats[teleport::Seat::Toolbar as usize])
+        seats[seat as usize].or(seats[seats::Seat::Toolbar as usize])
     }
 
     /// The saved preferences, with a scene's over them in debug builds.
@@ -1639,7 +1625,6 @@ impl MusubiWindow {
         });
         self.keep_opening(plan.shows_sidebar(), cx);
         self.keep_offer(window, cx);
-        self.place_onigiri(prefs.sidebar, window, cx);
         #[cfg(debug_assertions)]
         if scene::get("press").as_deref() == Some("install") {
             let model = self.model.clone();
@@ -1733,7 +1718,8 @@ impl MusubiWindow {
             dot: status
                 .dot(p)
                 .filter(|_| !plan.shows_sidebar() && self.peek.is_none()),
-            onigiri: self.onigiri_room(teleport::Seat::Toolbar),
+            // Where the sidebar is going, not where it is: the mark moves as it starts to go.
+            onigiri: !(prefs.sidebar && !self.narrow),
         });
         let main = div()
             .flex_1()
@@ -1779,7 +1765,6 @@ impl MusubiWindow {
             })
             .children(self.toast(cx))
             .children(self.overlay_layer(cx))
-            .children(self.onigiri_trip())
             .children(self.opening_light())
             .into_any_element()
     }
@@ -1793,24 +1778,6 @@ impl MusubiWindow {
         } else {
             self.peek = None;
         }
-    }
-
-    /// Sends the main window's onigiri where it belongs: nowhere while Settings or the opening
-    /// shows it, else by where the sidebar is going (`sidebar` is the saved choice).
-    fn place_onigiri(&mut self, sidebar: bool, window: &Window, cx: &mut Context<Self>) {
-        let opening = self.model.read(cx).opening_playing;
-        let seat = if self.model.read(cx).onigiri_in_settings || opening {
-            teleport::Seat::Away
-        } else {
-            // Where the sidebar is going, not where it is: the onigiri leaves as it starts to go.
-            let docked = sidebar && !self.narrow;
-            self.seat(docked || self.peek.is_some(), cx)
-        };
-        // The opening's mark ends exactly where this one rests: it is there, not landing.
-        if std::mem::replace(&mut self.under_opening, opening) && !opening {
-            self.trip = teleport::Trip::resting(seat);
-        }
-        self.send_onigiri(seat, window);
     }
 
     /// The sidebar over the page, in a window too narrow for it beside the page.

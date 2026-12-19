@@ -48,9 +48,6 @@ pub struct Palette {
     /// The dots marking each control on the mouse's photo.
     pub dot_fill: Rgba,
     pub dot_border: Rgba,
-    /// Grains of rice in What's new: the mark's own rice in the dark, its shade in the
-    /// light, where white would vanish (DESIGN.md, The mark).
-    pub rice: Rgba,
     pub radius_control: f32,
     pub radius_card: f32,
     pub radius_group: f32,
@@ -131,7 +128,6 @@ fn base(look: Look, dark: bool) -> Palette {
         } else {
             rgba(0x3a3a3c99)
         },
-        rice: if dark { rgb(0xf4efe7) } else { rgb(0xe3d7c6) },
         radius_control: 8.0,
         radius_card: 12.0,
         radius_group: 999.0,

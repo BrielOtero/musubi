@@ -729,7 +729,7 @@ impl MusubiWindow {
                 sidebar.as_ref().is_some_and(|button| button.onigiri) && !self.editor_shown_alone(),
                 |bar| {
                     bar.child(self.onigiri_at(
-                        super::teleport::Seat::Toolbar,
+                        super::seats::Seat::Toolbar,
                         &self.marks,
                         super::Marks::SIDEBAR_POINTS,
                         self.sidebar_face,

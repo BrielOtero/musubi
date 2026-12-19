@@ -17,10 +17,8 @@ use musubi_core::{Action, Config, Step, store};
 use serde_json::{Value, json};
 
 use super::{
-    Kind, Mode, MusubiWindow, Overlay, Page, Section, Slot,
-    reporting::Reporting,
+    Kind, Mode, MusubiWindow, Overlay, Page, Section, Slot, reporting::Reporting, seats::Seat,
     settings::Tab,
-    teleport::{self, Seat},
 };
 use crate::{
     i18n::Language,
@@ -323,6 +321,36 @@ fn on_home_the_mouse_in_hand_keeps_its_words_out_of_the_next() {
 }
 
 #[test]
+fn the_onigiri_sits_at_the_top_left_or_beside_the_sidebar_button_while_it_hides() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
+    bench.rest();
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+    bench.show(|view, cx| view.toggle_sidebar(cx));
+    bench.rest();
+    assert_eq!(bench.onigiris(), [Seat::Toolbar]);
+    bench.show(|view, cx| view.toggle_sidebar(cx));
+    bench.rest();
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+}
+
+#[test]
+fn about_and_whats_new_in_settings_each_show_their_own_onigiri() {
+    let mut bench = Bench::new(
+        Kind::Settings(Section::General),
+        super::SETTINGS_SIZE,
+        &nothing_set(),
+    );
+    bench.rest();
+    assert!(bench.onigiris().is_empty(), "General has none");
+    bench.show(|view, cx| view.show_section(Section::About, cx));
+    bench.rest();
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+    bench.show(|view, cx| view.open_whats_new_running(None, cx));
+    bench.rest();
+    assert_eq!(bench.onigiris(), [Seat::Home, Seat::WhatsNew]);
+}
+
+#[test]
 fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
     let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     let offer = |bench: &mut Bench, version: &str, delivery: Delivery| {
@@ -344,18 +372,14 @@ fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
 
     offer(&mut bench, "9.0.0", Delivery::Ready(Staged::default()));
     bench.assert_inside("offer-install", DOCKED, "the smallest window");
-    let seat = |bench: &mut Bench| {
-        bench
-            .view
-            .read_with(&bench.cx, |view, cx| view.seat(true, cx))
-    };
-    assert_eq!(
-        seat(&mut bench),
-        Seat::Card,
-        "the only onigiri goes to the card"
-    );
+    assert_eq!(bench.onigiris(), [Seat::Home], "none on the card");
     bench.click("offer-whats-new");
-    assert_eq!(seat(&mut bench), Seat::WhatsNew);
+    bench.rest();
+    assert_eq!(
+        bench.onigiris(),
+        [Seat::Home, Seat::WhatsNew],
+        "one in each place"
+    );
     bench.show(|view, cx| view.close_whats_new(cx));
     // Nothing is unpacked behind it, so it cannot go in and is left to be downloaded.
     bench.click("offer-install");
@@ -375,54 +399,18 @@ fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
     assert!(bench.find("offer-card").is_some(), "a newer one");
 }
 
-/// The window with its one onigiri, held at any moment of its trips.
+/// The window's onigiris, and its animations held at any moment.
 impl Bench {
-    /// Ends the trip under way, makes `change`, and draws the start of the next.
-    fn send(&mut self, change: impl FnOnce(&mut MusubiWindow, &mut gpui::Context<MusubiWindow>)) {
-        self.hold(10_000.0);
-        self.show(|view, cx| {
-            change(view, cx);
-            view.held_at = Some(Duration::ZERO);
-        });
-    }
-
     fn hold(&mut self, ms: f32) {
         self.show(|view, _| view.held_at = Some(Duration::from_secs_f32(ms / 1000.0)));
     }
 
     /// Where onigiris are drawn, by seat.
     fn onigiris(&mut self) -> Vec<Seat> {
-        [Seat::Home, Seat::Card, Seat::WhatsNew, Seat::Toolbar]
+        [Seat::Home, Seat::WhatsNew, Seat::Toolbar]
             .into_iter()
             .filter(|seat| self.find(&format!("onigiri-{seat:?}")).is_some())
             .collect()
-    }
-
-    /// Follows a whole trip: one onigiri at most, first `from`, then nowhere, then `to`.
-    fn assert_travels(&mut self, from: Option<Seat>, to: Seat) {
-        let mut seen: Vec<Option<Seat>> = Vec::new();
-        for step in 0..60 {
-            self.hold(teleport::OVER * step as f32 / 59.0);
-            let shown = self.onigiris();
-            assert!(shown.len() <= 1, "two at once: {shown:?}");
-            let shown = shown.first().copied();
-            if seen.last() != Some(&shown) {
-                seen.push(shown);
-            }
-        }
-        let expected = match from {
-            Some(from) => vec![Some(from), None, Some(to)],
-            None => vec![Some(to)],
-        };
-        assert_eq!(seen, expected);
-    }
-
-    /// A newer version, offered as it is once the window has been looked at for a moment.
-    fn offer(&mut self) {
-        self.find_update();
-        self.view.update(&mut self.cx, |view, _| {
-            view.offer_shown = Version::parse("9.0.0");
-        });
     }
 
     /// A newer version ready to install, as the model finds it.
@@ -442,35 +430,6 @@ impl Bench {
 }
 
 #[test]
-fn one_onigiri_goes_to_the_card_to_what_s_new_and_back() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    assert_eq!(bench.onigiris(), [Seat::Home]);
-    bench.offer();
-    bench.hold(0.0);
-    bench.assert_travels(Some(Seat::Home), Seat::Card);
-    bench.send(|view, cx| view.open_whats_new_running(None, cx));
-    bench.assert_travels(Some(Seat::Card), Seat::WhatsNew);
-    bench.send(|view, cx| view.close_whats_new(cx));
-    bench.assert_travels(Some(Seat::WhatsNew), Seat::Card);
-    bench.send(|view, _| view.offer_closed = Some(Instant::now()));
-    bench.assert_travels(Some(Seat::Card), Seat::Home);
-}
-
-#[test]
-fn hiding_the_sidebar_sends_the_onigiri_to_the_toolbar_and_back() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    assert_eq!(bench.onigiris(), [Seat::Home]);
-    bench.send(|view, cx| view.toggle_sidebar(cx));
-    bench.hold(0.0);
-    bench.assert_travels(Some(Seat::Home), Seat::Toolbar);
-    bench.send(|view, cx| view.toggle_sidebar(cx));
-    bench.hold(0.0);
-    bench.assert_travels(Some(Seat::Toolbar), Seat::Home);
-}
-
-#[test]
 fn settings_hides_its_list_of_sections_and_brings_it_back_on_its_own() {
     let mut bench = Bench::new(
         Kind::Settings(Section::General),
@@ -483,7 +442,7 @@ fn settings_hides_its_list_of_sections_and_brings_it_back_on_its_own() {
         width(&mut bench).is_some_and(|w| w > px(100.0)),
         "listed at first"
     );
-    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
     assert_eq!(width(&mut bench), None, "hidden");
     let prefs = bench.model.read_with(&bench.cx, |model, _| model.prefs);
@@ -491,7 +450,7 @@ fn settings_hides_its_list_of_sections_and_brings_it_back_on_its_own() {
         !prefs.settings_sidebar && prefs.sidebar,
         "the main window's sidebar stays"
     );
-    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
     assert!(width(&mut bench).is_some_and(|w| w > px(100.0)), "back");
 }
@@ -530,7 +489,7 @@ fn a_narrow_settings_window_brings_its_list_over_the_page() {
         bench.find("settings-list").is_none(),
         "no room beside the page"
     );
-    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
     assert!(bench.find("settings-list").is_some(), "over the page");
     bench.click("peek-scrim");
@@ -541,103 +500,6 @@ fn a_narrow_settings_window_brings_its_list_over_the_page() {
         prefs.settings_sidebar,
         "the saved choice stays for a wider window"
     );
-}
-
-#[test]
-fn in_settings_the_onigiri_lands_in_about_and_goes_to_what_s_new() {
-    let mut bench = Bench::new(
-        Kind::Settings(Section::General),
-        super::SETTINGS_LEAST,
-        &nothing_set(),
-    );
-    bench.hold(10_000.0);
-    assert!(bench.onigiris().is_empty(), "General has none");
-    bench.send(|view, cx| view.show_section(Section::About, cx));
-    bench.assert_travels(None, Seat::Home);
-    bench.send(|view, cx| view.open_whats_new_running(None, cx));
-    bench.assert_travels(Some(Seat::Home), Seat::WhatsNew);
-    bench.send(|view, cx| view.close_whats_new(cx));
-    bench.assert_travels(Some(Seat::WhatsNew), Seat::Home);
-}
-
-#[test]
-fn leaving_about_takes_the_onigiri_away_at_once_with_no_rice_on_the_next_page() {
-    let mut bench = Bench::new(
-        Kind::Settings(Section::About),
-        super::SETTINGS_LEAST,
-        &nothing_set(),
-    );
-    bench.hold(10_000.0);
-    assert_eq!(bench.onigiris(), [Seat::Home]);
-    bench.send(|view, cx| view.show_section(Section::General, cx));
-    bench.hold(0.0);
-    assert!(bench.onigiris().is_empty());
-    let flying = bench
-        .view
-        .read_with(&bench.cx, |view, _| view.onigiri_trip().is_some());
-    assert!(!flying, "no burst of rice where it no longer is");
-    assert!(
-        bench
-            .model
-            .read_with(&bench.cx, |model, _| !model.onigiri_in_settings),
-        "given back to the main window"
-    );
-}
-
-#[test]
-fn the_main_window_has_no_onigiri_while_settings_shows_it() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    assert_eq!(bench.onigiris(), [Seat::Home]);
-    bench.model.update(&mut bench.cx, |model, cx| {
-        model.hold_onigiri_in_settings(true, cx);
-    });
-    bench.hold(0.0);
-    assert!(bench.onigiris().is_empty(), "one in all");
-    bench.model.update(&mut bench.cx, |model, cx| {
-        model.hold_onigiri_in_settings(false, cx);
-    });
-    bench.hold(0.0);
-    bench.assert_travels(None, Seat::Home);
-}
-
-#[test]
-fn the_onigiri_travels_back_to_the_main_window_behind_settings_once_settings_lets_it_go() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    bench.model.update(&mut bench.cx, |model, cx| {
-        model.hold_onigiri_in_settings(true, cx);
-    });
-    bench.hold(0.0);
-    bench.cx.deactivate_window();
-    bench.model.update(&mut bench.cx, |model, cx| {
-        model.hold_onigiri_in_settings(false, cx);
-    });
-    bench.hold(0.0);
-    let flying = bench
-        .view
-        .read_with(&bench.cx, |view, _| view.onigiri_trip().is_some());
-    assert!(flying, "it travels in, not just there");
-    bench.assert_travels(None, Seat::Home);
-}
-
-#[test]
-fn the_onigiri_waits_for_the_window_to_be_in_front_to_travel() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    bench.cx.deactivate_window();
-    bench.offer();
-    for ms in [0.0, teleport::LANDS, 10_000.0] {
-        bench.hold(ms);
-        assert_eq!(
-            bench.onigiris(),
-            [Seat::Home],
-            "{ms} ms, behind another window"
-        );
-    }
-    bench.cx.update(|window, _| window.activate_window());
-    bench.hold(0.0);
-    bench.assert_travels(Some(Seat::Home), Seat::Card);
 }
 
 #[test]
@@ -656,54 +518,11 @@ fn an_update_found_behind_another_window_is_offered_a_moment_after_it_comes_to_t
     let came = Instant::now();
     bench.wait("the card", |bench| bench.find("offer-card").is_some());
     assert!(came.elapsed() > Duration::from_millis(400), "time to look");
-    bench.wait("the onigiri on it", |bench| {
-        bench.onigiris() == [Seat::Card]
-    });
+    assert_eq!(bench.onigiris(), [Seat::Home], "it stays where it was");
 
     bench.cx.deactivate_window();
     bench.turn();
     assert!(bench.find("offer-card").is_some(), "it stays, once offered");
-}
-
-#[test]
-fn the_onigiri_lands_flat_bounces_tall_and_never_sinks_below_its_place() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    bench.offer();
-    bench.hold(0.0);
-    let (mut flattest, mut tallest) = (f32::MAX, 0.0_f32);
-    for step in 0..=40 {
-        bench.hold(teleport::LANDS + (teleport::RESTS - teleport::LANDS) * step as f32 / 40.0);
-        let rice = bench.find("onigiri-Card").expect("it landed");
-        let place = bench.find("place-Card").expect("its place");
-        assert!(
-            rice.bottom() <= place.bottom() + px(1.0),
-            "over what is under it: {rice:?} in {place:?}"
-        );
-        let shape = rice.size.height / rice.size.width;
-        (flattest, tallest) = (flattest.min(shape), tallest.max(shape));
-    }
-    assert!(flattest < 0.6, "flattened on landing: {flattest}");
-    assert!(tallest > 2.0, "down as a streak: {tallest}");
-    let (rice, place) = (bench.find("onigiri-Card"), bench.find("place-Card"));
-    assert_eq!(rice, place, "at rest it fills its place");
-}
-
-#[test]
-fn the_flight_stays_inside_the_smallest_window_with_the_sidebar() {
-    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
-    bench.hold(10_000.0);
-    bench.offer();
-    bench.hold(0.0);
-    let from = bench.find("place-Home").expect("the head of the sidebar");
-    let to = bench.find("place-Card").expect("the card");
-    for step in 0..=20 {
-        let at = teleport::along(from.center(), to.center(), step as f32 / 20.0);
-        assert!(
-            at.x > px(0.0) && at.x < px(DOCKED.0) && at.y > px(0.0) && at.y < px(DOCKED.1),
-            "{at:?}"
-        );
-    }
 }
 
 /// The window at the first of the first steps, with the ProArt shown.
@@ -1027,12 +846,14 @@ fn a_narrow_window_brings_the_sidebar_over_the_page_and_a_click_puts_it_away() {
         "no room beside the page"
     );
     assert_eq!(bench.onigiris(), [Seat::Toolbar]);
-    bench.send(|view, cx| view.toggle_sidebar(cx));
-    bench.hold(0.0);
-    bench.assert_travels(Some(Seat::Toolbar), Seat::Home);
-    bench.hold(10_000.0);
+    bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
     assert!(bench.find("sidebar-top").is_some(), "over the page");
+    assert_eq!(
+        bench.onigiris(),
+        [Seat::Home, Seat::Toolbar],
+        "on it as well"
+    );
     let prefs = bench.model.read_with(&bench.cx, |model, _| model.prefs);
     assert!(prefs.sidebar, "the saved choice stays for a wider window");
     bench.click("peek-scrim");

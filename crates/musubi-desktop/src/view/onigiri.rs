@@ -9,10 +9,10 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::{Marks, MusubiWindow, teleport::Seat};
+use super::{Marks, MusubiWindow, seats::Seat};
 use crate::{
     icon,
-    motion::{self, Curve, EASE_OUT},
+    motion::{self, EASE_OUT},
 };
 
 /// Narrower than this share of itself, the face's thinnest strokes would cover the rice.
@@ -338,31 +338,6 @@ impl Stretch {
             across: scale,
             down: scale,
             lift: 0.0,
-        }
-    }
-
-    /// Both at once.
-    pub(super) fn with(self, other: Self) -> Self {
-        Self {
-            across: self.across * other.across,
-            down: self.down * other.down,
-            lift: self.lift + other.lift,
-        }
-    }
-
-    /// `x` of the way from 0 to 1 along `keys`, each reached by `curve`.
-    pub(super) fn along(keys: &[(f32, Stretch)], x: f32, curve: Curve) -> Self {
-        let index = keys[..keys.len() - 1]
-            .iter()
-            .rposition(|(at, _)| *at <= x)
-            .unwrap_or(0);
-        let ((from_at, from), (to_at, to)) = (keys[index], keys[index + 1]);
-        let eased = curve.at((x - from_at) / (to_at - from_at));
-        let mix = |a: f32, b: f32| a + (b - a) * eased;
-        Self {
-            across: mix(from.across, to.across),
-            down: mix(from.down, to.down),
-            lift: mix(from.lift, to.lift),
         }
     }
 }
