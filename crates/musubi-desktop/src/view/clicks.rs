@@ -327,7 +327,7 @@ fn the_onigiri_sits_at_the_top_left_or_beside_the_sidebar_button_while_it_hides(
     assert_eq!(bench.onigiris(), [Seat::Home]);
     bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
-    assert_eq!(bench.onigiris(), [Seat::Toolbar]);
+    assert_eq!(bench.onigiris(), [bench.beside_the_button()]);
     bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
     assert_eq!(bench.onigiris(), [Seat::Home]);
@@ -403,6 +403,15 @@ fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
 impl Bench {
     fn hold(&mut self, ms: f32) {
         self.show(|view, _| view.held_at = Some(Duration::from_secs_f32(ms / 1000.0)));
+    }
+
+    /// Where the onigiri sits while the sidebar is hidden: beside its button, or on Windows in
+    /// the title bar, which stays.
+    fn beside_the_button(&mut self) -> Seat {
+        let windows = self.view.read_with(&self.cx, |view, _| {
+            view.palette.look == crate::prefs::Look::Windows
+        });
+        if windows { Seat::Home } else { Seat::Toolbar }
     }
 
     /// Where onigiris are drawn, by seat.
@@ -845,15 +854,14 @@ fn a_narrow_window_brings_the_sidebar_over_the_page_and_a_click_puts_it_away() {
         bench.find("sidebar-top").is_none(),
         "no room beside the page"
     );
-    assert_eq!(bench.onigiris(), [Seat::Toolbar]);
+    let beside = bench.beside_the_button();
+    assert_eq!(bench.onigiris(), [beside]);
     bench.show(|view, cx| view.toggle_sidebar(cx));
     bench.rest();
     assert!(bench.find("sidebar-top").is_some(), "over the page");
-    assert_eq!(
-        bench.onigiris(),
-        [Seat::Home, Seat::Toolbar],
-        "on it as well"
-    );
+    let mut both = vec![Seat::Home, beside];
+    both.dedup();
+    assert_eq!(bench.onigiris(), both, "on it as well");
     let prefs = bench.model.read_with(&bench.cx, |model, _| model.prefs);
     assert!(prefs.sidebar, "the saved choice stays for a wider window");
     bench.click("peek-scrim");
