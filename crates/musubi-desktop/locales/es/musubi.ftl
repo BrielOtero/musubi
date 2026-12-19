@@ -510,6 +510,9 @@ memory-every-button = todos los botones, como venían de fábrica
 memory-nothing = Ningún ratón conectado guarda nada de Musubi.
 restore-the-mice = Restaurar los ratones
 mouse-memory-restored = Memoria de los ratones restaurada
+welcome-again = Animación de bienvenida y primeros pasos
+welcome-again-detail = Vuelve a mostrar la animación de bienvenida sobre la pantalla y después los primeros pasos en la ventana
+play-them-again = Ver otra vez
 
 ## What leaves a gesture on once its button is let go.
 gesture-latch = Se queda activo

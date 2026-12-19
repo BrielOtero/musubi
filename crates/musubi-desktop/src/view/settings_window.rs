@@ -418,6 +418,15 @@ impl MusubiWindow {
                     .into_any_element(),
             ),
             self.setting_row(
+                l.t(msg::WELCOME_AGAIN),
+                Some(l.t(msg::WELCOME_AGAIN_DETAIL).into()),
+                self.quiet_button("welcome-again", l.t(msg::PLAY_THEM_AGAIN))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.welcome_again(window, cx);
+                    }))
+                    .into_any_element(),
+            ),
+            self.setting_row(
                 l.t(msg::CLOSING_KEEPS_WORKING),
                 Some(l.t(msg::CLOSING_KEEPS_WORKING_DETAIL).into()),
                 self.quiet_button("quit", l.t(msg::QUIT_MUSUBI))
@@ -425,6 +434,21 @@ impl MusubiWindow {
                     .into_any_element(),
             ),
         ])
+    }
+
+    /// Closes Musubi's windows and opens the main one as on the first day, the opening first.
+    fn welcome_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.clone();
+        model.update(cx, |model, cx| model.welcome_again(cx));
+        let main = model.read(cx).window;
+        window.remove_window();
+        cx.defer(move |cx| {
+            if let Some(main) = main {
+                let _ = main.update(cx, |_, window, _| window.remove_window());
+            }
+            model.update(cx, |model, _| model.window = None);
+            crate::open_window(cx);
+        });
     }
 
     /// What restoring the mice's memory does, and what each connected mouse holds now that

@@ -519,6 +519,9 @@ memory-every-button = every button, as it left the factory
 memory-nothing = No connected mouse holds anything of Musubi's.
 restore-the-mice = Restore the mice
 mouse-memory-restored = Mouse memory restored
+welcome-again = Opening and first steps
+welcome-again-detail = Plays the opening over the screen again, then the first steps in the window
+play-them-again = Play again
 
 ## What leaves a gesture on once its button is let go.
 gesture-latch = Stays on
