@@ -136,7 +136,7 @@ pub struct Model {
     pub config_unreadable: bool,
     /// The name an unreadable settings file was just kept under, until the next change.
     pub config_kept: Option<String>,
-    /// How the window looks: the system style and the theme.
+    /// The saved choices: theme, language, both sidebars and how far the first steps have come.
     pub prefs: Prefs,
     /// Kept beside `prefs` in their file (`prefs::Saved`).
     last_version: String,
@@ -145,6 +145,11 @@ pub struct Model {
     pub window: Option<WindowHandle<MusubiWindow>>,
     /// The Settings window, while one is open.
     pub settings_window: Option<WindowHandle<MusubiWindow>>,
+    /// Whether the Settings window shows the onigiri: there is one in all, so the main window
+    /// then has none.
+    pub onigiri_in_settings: bool,
+    /// Whether the opening is playing, whose mark lands in the main window once it is over.
+    pub opening_playing: bool,
     /// Whether the system opens Musubi at login, as last read from it.
     pub open_at_login: AtLogin,
     pub update_state: UpdateState,
@@ -211,6 +216,8 @@ impl Model {
             prefs_unreadable: started.unreadable,
             window: None,
             settings_window: None,
+            onigiri_in_settings: false,
+            opening_playing: false,
             open_at_login: crate::login::state(),
             update_state: UpdateState::Idle,
             update_seen: None,
@@ -336,6 +343,7 @@ impl Model {
     pub fn apply(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Connected(device) => {
+                crate::layout::note_models(&device.id, &device.models);
                 match self.entry_by(&device.id) {
                     Some(entry) => {
                         entry.info = device;
@@ -664,13 +672,69 @@ impl Model {
         cx.notify();
     }
 
-    /// Whether Musubi opens for the first time here; only its first asker hears so.
-    pub fn take_first_opening(&mut self, cx: &mut Context<Self>) -> bool {
-        let first = self.prefs.setup == Setup::New;
-        if first {
-            self.set_setup(Setup::Step(0), cx);
+    /// Starts a first time here at the first of the first steps, with no round gone through;
+    /// any later time stays as it is.
+    pub fn take_first_opening(&mut self, cx: &mut Context<Self>) {
+        if self.prefs.setup == Setup::New {
+            self.set_prefs(
+                Prefs {
+                    setup: Setup::Step(0),
+                    steps_round: 0,
+                    ..self.prefs
+                },
+                cx,
+            );
         }
-        first
+    }
+
+    /// Puts the window at the first steps due here: those of a newer round than this computer
+    /// went through, past the rice when the opening plays, since it makes the onigiri.
+    pub fn take_steps_due(&mut self, opening: bool, cx: &mut Context<Self>) {
+        let due = match self.prefs.setup {
+            Setup::Done => crate::view::first_step_due(self.prefs.steps_round),
+            Setup::Step(step) if opening => Some(crate::view::after_opening(step)),
+            _ => None,
+        };
+        if let Some(step) = due {
+            self.set_setup(Setup::Step(step), cx);
+        }
+    }
+
+    /// Ends the first steps: none of this version's show here again.
+    pub fn finish_steps(&mut self, cx: &mut Context<Self>) {
+        self.set_prefs(
+            Prefs {
+                setup: Setup::Done,
+                steps_round: crate::view::STEPS_ROUND,
+                ..self.prefs
+            },
+            cx,
+        );
+    }
+
+    /// As on the first day: the opening plays and the first steps show the next time the window
+    /// opens.
+    pub fn welcome_again(&mut self, cx: &mut Context<Self>) {
+        self.set_prefs(
+            Prefs {
+                setup: Setup::New,
+                opening_seen: false,
+                ..self.prefs
+            },
+            cx,
+        );
+    }
+
+    pub fn saw_opening(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.opening_seen {
+            self.set_prefs(
+                Prefs {
+                    opening_seen: true,
+                    ..self.prefs
+                },
+                cx,
+            );
+        }
     }
 
     pub fn set_setup(&mut self, setup: Setup, cx: &mut Context<Self>) {
@@ -906,6 +970,20 @@ impl Model {
     pub fn update_waiting(&self) -> bool {
         matches!(&self.update_state, UpdateState::Available(release, delivery)
             if *delivery != Delivery::Downloading && self.update_seen != Some(release.version))
+    }
+
+    pub fn set_opening_playing(&mut self, playing: bool, cx: &mut Context<Self>) {
+        if self.opening_playing != playing {
+            self.opening_playing = playing;
+            cx.notify();
+        }
+    }
+
+    pub fn hold_onigiri_in_settings(&mut self, held: bool, cx: &mut Context<Self>) {
+        if self.onigiri_in_settings != held {
+            self.onigiri_in_settings = held;
+            cx.notify();
+        }
     }
 
     /// Settings is showing the version on offer, if any.

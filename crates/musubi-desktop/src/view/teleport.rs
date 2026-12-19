@@ -69,10 +69,15 @@ pub(super) enum Seat {
     WhatsNew,
     /// Where the first steps made it (`setup`), which draw it themselves.
     Steps,
+    /// Beside the sidebar's button in the toolbar, while the sidebar is hidden. Kept last:
+    /// `Places` counts the seats up to it.
+    Toolbar,
 }
 
 /// Where each seat was last drawn, by `Seat as usize`.
-pub(super) type Places = [Option<Bounds<Pixels>>; 5];
+/// Where each seat was last laid out, by `Seat as usize`: as many as there are seats, the
+/// last of which is `Toolbar`.
+pub(super) type Places = [Option<Bounds<Pixels>>; Seat::Toolbar as usize + 1];
 
 /// The way from one seat to the next, or the seat it rests in when both are the same.
 #[derive(Clone, Copy, Debug)]
@@ -124,6 +129,12 @@ impl Trip {
         self.from != self.to && self.clock(t) < OVER
     }
 
+    /// Whether `seat` is part of this trip `t` into it: where it rests or is going, or where it
+    /// is still leaving from.
+    fn touches(self, seat: Seat, t: Duration) -> bool {
+        self.to == seat || (self.from == seat && self.going(t))
+    }
+
     /// Sends it to `to`, `t` into this trip. One that has not left yet only changes its mind,
     /// and one in flight lands first: asked again each frame, it leaves then.
     fn head_for(&mut self, to: Seat, t: Duration) {
@@ -160,21 +171,30 @@ impl Trip {
 
 impl MusubiWindow {
     /// Sends this window's onigiri to `seat`, and asks for the frames it takes. Behind other
-    /// windows it waits to be seen.
+    /// windows it waits to be seen, unless it has no place here yet.
     pub(super) fn send_onigiri(&mut self, seat: Seat, window: &Window) {
-        if motion::reduced() {
+        // Gone at once, never seen leaving: its page went with it, or another window has it,
+        // and either way there is nowhere left here to leave from.
+        if motion::reduced() || seat == Seat::Away {
             self.trip = Trip::resting(seat);
             return;
         }
         if !self.trip.going(self.since(self.trip.started)) {
             self.trip = Trip::resting(self.trip.to);
         }
-        if in_front(window) {
+        // Given back by another window, it comes at once even to a window behind: the other
+        // window just let it go in sight of this one, and waiting would leave no onigiri at all.
+        if in_front(window) || self.trip.to == Seat::Away {
             self.trip.head_for(seat, self.since(self.trip.started));
         }
         if self.trip.going(self.since(self.trip.started)) {
             self.motions.borrow_mut().keep_busy();
         }
+    }
+
+    /// Whether `seat` needs its room now: the onigiri is there, on its way there, or leaving it.
+    pub(super) fn onigiri_room(&self, seat: Seat) -> bool {
+        self.trip.touches(seat, self.since(self.trip.started))
     }
 
     /// The onigiri in `seat`, or its room left empty while it is elsewhere.

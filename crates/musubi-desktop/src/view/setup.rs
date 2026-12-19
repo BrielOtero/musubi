@@ -15,6 +15,7 @@ use musubi_core::{Action, Binding, Direction, Gesture};
 
 use super::{
     ControlState, LOCKED, MusubiWindow, Tagged as _, frame,
+    frame::TitleBar as _,
     ideas::{IDEAS, Idea},
     onigiri::{self, Expression},
     teleport, updates,
@@ -24,6 +25,7 @@ use crate::{
     i18n::{Msg, msg},
     layout,
     login::AtLogin,
+    motion::mix,
     motion::{self, Curve, EASE_OUT, Timing},
     prefs::{Look, Setup},
     rice::{self, HEAP, Stage, Tone},
@@ -35,7 +37,33 @@ const MOUSE: u8 = 1;
 const ALLOW: u8 = 2;
 const BUTTON: u8 = 3;
 const TRY: u8 = 4;
-const DONE: u8 = 5;
+pub(super) const DONE: u8 = 5;
+
+/// The round each step came in. Steps a version adds get the next round, and whoever went
+/// through the earlier rounds is shown only those (`Prefs::steps_round`).
+const ROUNDS: [u8; 6] = [1; 6];
+pub(crate) const STEPS_ROUND: u8 = newest(&ROUNDS);
+
+const fn newest(rounds: &[u8]) -> u8 {
+    let (mut i, mut most) = (0, 0);
+    while i < rounds.len() {
+        if rounds[i] > most {
+            most = rounds[i];
+        }
+        i += 1;
+    }
+    most
+}
+
+/// The step to start at where `round` was gone through, if any is due.
+pub(crate) fn first_step_due(round: u8) -> Option<u8> {
+    (RICE..=DONE).find(|&step| ROUNDS[usize::from(step)] > round)
+}
+
+/// The step to begin at after the opening, which makes the onigiri the rice step would.
+pub(crate) fn after_opening(step: u8) -> u8 {
+    if step == RICE { MOUSE } else { step }
+}
 
 /// The ideas offered for a first button, by their place in `IDEAS`: media, workspaces, tabs.
 const OFFERED: [usize; 3] = [1, 0, 2];
@@ -96,6 +124,9 @@ pub(super) struct FirstSteps {
     at_login: bool,
     /// On to the next step at this moment.
     next_at: Option<(u8, Instant)>,
+    /// The step these began at, shown even where an earlier round holds it: the rice after the
+    /// opening.
+    from: Option<u8>,
 }
 
 impl FirstSteps {
@@ -129,16 +160,13 @@ impl FirstSteps {
             fired: 0,
             at_login: true,
             next_at: None,
+            from: None,
         }
     }
 }
 
 fn seconds(since: Option<Instant>) -> f32 {
     since.map_or(f32::MAX, |since| since.elapsed().as_secs_f32())
-}
-
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 /// The onigiri's hop `t` of the way: across, down and up, as shares of its size.
@@ -189,7 +217,9 @@ impl MusubiWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let step = self.step_on(step, cx);
+        // A newer version may have saved a step this one does not have.
+        let step = self.step_on(step.min(DONE), cx);
+        self.stand_in_for_a_missing_mouse(cx);
         let p = self.palette;
         let viewport = window.viewport_size();
         self.window_height = viewport.height.as_f32();
@@ -217,7 +247,7 @@ impl MusubiWindow {
             self.redraw_in(SAYING, cx);
         }
         let places = self.places.clone();
-        let chrome = self.chrome("Musubi", cx);
+        let chrome = self.chrome("Musubi", None, cx);
         let font = self.font.as_ref().and_then(|(_, font)| font.clone());
         let at = |(x, y): (f32, f32)| {
             let (left, top) = stage.at(x, y);
@@ -234,13 +264,7 @@ impl MusubiWindow {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .children(chrome)
-            .child(
-                div()
-                    .id("first-top")
-                    .h(px(52.0))
-                    .flex_none()
-                    .on_mouse_down(MouseButton::Left, frame::move_window),
-            )
+            .child(div().id("first-top").h(px(52.0)).flex_none().drags_window())
             .children(mouse)
             .child(
                 canvas(
@@ -272,7 +296,7 @@ impl MusubiWindow {
                 .w(px(380.0 * stage.unit.min(1.15)))
                 .child(self.first_words(step, cx)),
             )
-            .when(step > RICE, |root| {
+            .when(self.goes_back(step, cx), |root| {
                 root.child(self.first_back(step, window, cx))
             })
             .children(said.map(|said| {
@@ -298,23 +322,21 @@ impl MusubiWindow {
     /// Passes over a step that has nothing to ask, and notes when a new one starts.
     fn step_on(&mut self, step: u8, cx: &mut Context<Self>) -> u8 {
         let mut step = step;
+        self.first.from.get_or_insert(step);
         if let Some((next, at)) = self.first.next_at {
             if at <= Instant::now() {
                 self.first.next_at = None;
-                step = next;
-                self.go_to(step, cx);
+                step = self.go_to(next, step, cx);
             } else {
                 self.redraw_in(at - Instant::now(), cx);
             }
         }
         if step == ALLOW && !self.asks_to_allow(cx) {
-            step = BUTTON;
-            self.go_to(step, cx);
+            step = self.go_to(BUTTON, step, cx);
         }
         // Started again here, past the button it was about.
         if step == TRY && self.first.button.is_none() {
-            step = BUTTON;
-            self.go_to(step, cx);
+            step = self.go_to(BUTTON, step, cx);
         }
         if self.first.drawn != Some(step) {
             self.first.drawn = Some(step);
@@ -336,27 +358,91 @@ impl MusubiWindow {
         step
     }
 
+    /// Picks Any mouse while the chosen one is not connected: its picture would pass for the
+    /// mouse on the desk.
+    fn stand_in_for_a_missing_mouse(&self, cx: &mut Context<Self>) {
+        let any = {
+            let model = self.model.read(cx);
+            if model.entry().connected {
+                return;
+            }
+            model
+                .devices
+                .iter()
+                .position(|entry| entry.info.id == musubi_devices::ANY_MOUSE && entry.connected)
+        };
+        if let Some(index) = any {
+            let model = self.model.clone();
+            // Not while drawing the model.
+            cx.defer(move |cx| model.update(cx, |model, cx| model.select(index, cx)));
+        }
+    }
+
     fn asks_to_allow(&self, cx: &Context<Self>) -> bool {
         cfg!(target_os = "macos") && !self.access(cx).0
     }
 
-    fn go_to(&mut self, step: u8, cx: &mut Context<Self>) {
+    /// Whether this step is shown here: one of a round not gone through, or the one begun at.
+    fn shows(&self, step: u8, cx: &gpui::App) -> bool {
+        let round = self.prefs(cx).steps_round;
+        ROUNDS
+            .get(usize::from(step))
+            .is_some_and(|due| *due > round)
+            || self.first.from == Some(step)
+    }
+
+    /// The first step from `step` on that is shown here.
+    fn onward_from(&self, step: u8, cx: &gpui::App) -> Option<u8> {
+        (step..=DONE).find(|&step| self.shows(step, cx))
+    }
+
+    /// The nearest step shown here before `step`.
+    fn shown_before(&self, step: u8, cx: &gpui::App) -> Option<u8> {
+        (RICE..step).rev().find(|&step| self.shows(step, cx))
+    }
+
+    /// Moves on to `step`, or the next one shown, while drawing `drawn`; past the last, the
+    /// steps are over. Returns the step to draw now.
+    fn go_to(&mut self, step: u8, drawn: u8, cx: &mut Context<Self>) -> u8 {
+        let model = self.model.clone();
+        let Some(step) = self.onward_from(step, cx) else {
+            let this = cx.entity();
+            cx.defer(move |cx| this.update(cx, |this, cx| this.finish_steps(cx)));
+            return drawn;
+        };
         #[cfg(debug_assertions)]
         super::scene::stepped(step);
-        let model = self.model.clone();
         // Not while drawing the model.
         cx.defer(move |cx| {
             model.update(cx, |model, cx| model.set_setup(Setup::Step(step), cx));
         });
+        step
     }
 
+    /// Goes to `step`, or the next one shown; past the last, the steps are over.
     fn step_to(&mut self, step: u8, cx: &mut Context<Self>) {
         self.first.next_at = None;
+        let Some(step) = self.onward_from(step, cx) else {
+            self.finish_steps(cx);
+            return;
+        };
         #[cfg(debug_assertions)]
         super::scene::stepped(step);
         self.model
             .update(cx, |model, cx| model.set_setup(Setup::Step(step), cx));
         cx.notify();
+    }
+
+    /// Goes back to `step`, or the nearest one shown before it.
+    fn step_back_to(&mut self, step: u8, cx: &mut Context<Self>) {
+        let back = if self.shows(step, cx) {
+            Some(step)
+        } else {
+            self.shown_before(step, cx)
+        };
+        if let Some(back) = back {
+            self.step_to(back, cx);
+        }
     }
 
     /// The buttons a first gesture can go on: not clicks, not wheels, and none that would need
@@ -472,36 +558,46 @@ impl MusubiWindow {
 
     fn back(&mut self, step: u8, cx: &mut Context<Self>) {
         match step {
-            DONE if self.first.idea.is_some() && !self.asks_to_allow(cx) => self.step_to(TRY, cx),
+            DONE if self.first.idea.is_some() && !self.asks_to_allow(cx) => {
+                self.step_back_to(TRY, cx);
+            }
             TRY | DONE => {
                 self.untie(cx);
-                self.step_to(BUTTON, cx);
+                self.step_back_to(BUTTON, cx);
             }
             BUTTON if self.first.button.is_some() => {
                 self.untie(cx);
                 self.first.button = None;
                 cx.notify();
             }
-            BUTTON if !self.asks_to_allow(cx) => self.step_to(MOUSE, cx),
+            BUTTON if !self.asks_to_allow(cx) => self.step_back_to(MOUSE, cx),
             RICE => {}
             MOUSE => {
-                self.first.packed = None;
-                self.step_to(RICE, cx);
+                if self.shows(RICE, cx) {
+                    self.first.packed = None;
+                }
+                self.step_back_to(RICE, cx);
             }
-            _ => self.step_to(step - 1, cx),
+            _ => self.step_back_to(step - 1, cx),
         }
+    }
+
+    fn goes_back(&self, step: u8, cx: &gpui::App) -> bool {
+        (step == BUTTON && self.first.button.is_some()) || self.shown_before(step, cx).is_some()
     }
 
     fn finish_steps(&mut self, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         super::scene::stepped(u8::MAX);
         let at_login = self.first.at_login;
+        // Asked only on the last step: without it, login stays as it was.
+        let asked = self.first.drawn == Some(DONE);
         self.trip = teleport::Trip::from_steps();
         self.model.update(cx, |model, cx| {
-            if !model.dry_run && !matches!(model.open_at_login, AtLogin::Unavailable(_)) {
+            if asked && !model.dry_run && !matches!(model.open_at_login, AtLogin::Unavailable(_)) {
                 model.set_open_at_login(at_login, cx);
             }
-            model.set_setup(Setup::Done, cx);
+            model.finish_steps(cx);
         });
         self.first = FirstSteps::start();
         cx.notify();
@@ -552,7 +648,7 @@ impl MusubiWindow {
             amount.map(|amount| (face, amount))
         });
         let face = match step {
-            RICE | MOUSE => None,
+            RICE => None,
             // Asleep until it may press keys.
             ALLOW => Some(Some((Expression::Blink, 1.0))),
             _ if reduced => Some(played),
@@ -758,8 +854,17 @@ impl MusubiWindow {
     fn go_on(&self, label: Msg, to: u8, cx: &mut Context<Self>) -> AnyElement {
         self.accent_button("first-next", self.lang.t(label), false)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if this.first.next_at.is_some() {
+                    return;
+                }
                 if to == MOUSE {
+                    // Made where the heap lay before it moves on, to the next step or the
+                    // sidebar: moved at once, it would be made in one place and appear in another.
                     this.first.packed = Some(Instant::now());
+                    let made = Duration::from_secs_f32(PACKING + HOPPING);
+                    this.first.next_at = Some((MOUSE, Instant::now() + made));
+                    cx.notify();
+                    return;
                 }
                 this.step_to(to, cx);
             }))
@@ -1078,7 +1183,9 @@ impl Scene {
     fn paint_heap(&self, tone: Tone, window: &mut Window) {
         let rice = rice::rice();
         let unit = self.stage.unit;
-        let (x, y, across) = STANDS[0];
+        // Into the onigiri where it stands now, so the grains never pack into one place while
+        // it is drawn in another.
+        let (x, y, across) = self.stands;
         let scale = across / crate::icon::BOX as f32;
         let middle = crate::icon::MIDDLE as f32;
         for (i, loose) in rice::heap().iter().enumerate() {

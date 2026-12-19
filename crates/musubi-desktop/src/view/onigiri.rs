@@ -24,7 +24,7 @@ const SAMPLES: u8 = 12;
 pub(super) const CAT_EVERY: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Expression {
+pub(crate) enum Expression {
     Happy,
     Wink,
     Cat,
@@ -250,9 +250,20 @@ impl Pose {
 impl MusubiWindow {
     /// The onigiri at home, `points` across over `rice`, making `play`'s expression if any.
     pub(super) fn onigiri(&self, rice: &Marks, points: f32, play: Option<Play>) -> AnyElement {
+        self.onigiri_at(Seat::Home, rice, points, play)
+    }
+
+    /// The onigiri in `seat`, `points` across over `rice`, making `play`'s expression if any.
+    pub(super) fn onigiri_at(
+        &self,
+        seat: Seat,
+        rice: &Marks,
+        points: f32,
+        play: Option<Play>,
+    ) -> AnyElement {
         let face = play.and_then(|play| Some((play.expression, play.amount()?)));
         let squash = play.map_or(1.0, |play| play.squash());
-        self.onigiri_in(Seat::Home, rice, points, face, Stretch::even(squash))
+        self.onigiri_in(seat, rice, points, face, Stretch::even(squash))
     }
 
     /// The onigiri in `seat`, `points` across, `amount` of the way to `face`'s expression and stretched
@@ -358,7 +369,7 @@ impl Stretch {
 
 /// The face alone, over rice `points` across drawn in `bounds`, `amount` of the way to an
 /// expression if any.
-pub(super) fn paint_expression(
+pub(crate) fn paint_expression(
     bounds: Bounds<Pixels>,
     points: f32,
     face: Option<(Expression, f32)>,

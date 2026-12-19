@@ -521,7 +521,11 @@ impl MusubiWindow {
         };
         if self.overlay == Overlay::WhatsNew {
             Seat::WhatsNew
+        } else if !sidebar && self.palette.look != Look::Windows {
+            // On Windows its place is the title bar, which stays.
+            Seat::Toolbar
         } else if card && sidebar {
+            // The card is in the sidebar: with it hidden on Windows, the title bar keeps it.
             Seat::Card
         } else {
             Seat::Home

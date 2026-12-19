@@ -48,7 +48,15 @@ pub struct Prefs {
     pub download_pictures: bool,
     /// Shows the main window's sidebar.
     pub sidebar: bool,
+    /// Shows the Settings window's list of sections, apart from the main window's sidebar.
+    pub settings_sidebar: bool,
     pub setup: Setup,
+    /// The newest round of first steps gone through here (`view::STEPS_ROUND`): a version that
+    /// adds steps shows only those to whoever went through the earlier ones.
+    pub steps_round: u8,
+    /// Whether the opening has played here. Missing from a file, as from any before it, it has
+    /// not: it plays once for everyone, whether or not the first steps are behind them.
+    pub opening_seen: bool,
 }
 
 /// How far the first steps have come. A file from before them has none, and whoever wrote it
@@ -63,6 +71,10 @@ pub enum Setup {
     /// At this step: macOS has Musubi start again once it is allowed, and it carries on.
     Step(u8),
 }
+
+/// A file without a round predates rounds: its first steps were all done, or there were none,
+/// unless it was saved partway through them (`load`).
+const FIRST_ROUND: u8 = 1;
 
 /// What `appearance.json` holds: the choices, and the version that last opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +98,10 @@ impl Default for Prefs {
             menu_bar: true,
             download_pictures: true,
             sidebar: true,
+            settings_sidebar: true,
             setup: Setup::Done,
+            steps_round: FIRST_ROUND,
+            opening_seen: false,
         }
     }
 }
@@ -221,10 +236,13 @@ pub fn start(
 /// whether a file was there unread: a look setting is never worth refusing to start over.
 fn load(path: &Path) -> (Saved, bool) {
     let saved = match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(anyhow::Error::from),
+        Ok(text) => serde_json::from_str(&text)
+            .map(|saved| partway_before_rounds(saved, &text))
+            .map_err(anyhow::Error::from),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             let mut fresh = Saved::default();
             fresh.prefs.setup = Setup::New;
+            fresh.prefs.steps_round = 0;
             return (fresh, false);
         }
         Err(error) => Err(error.into()),
@@ -236,6 +254,17 @@ fn load(path: &Path) -> (Saved, bool) {
             (Saved::default(), true)
         }
     }
+}
+
+/// A file from before rounds saved partway through the first steps went through no round yet,
+/// so the steps after the one it is on still show.
+fn partway_before_rounds(mut saved: Saved, text: &str) -> Saved {
+    let rounds = serde_json::from_str::<serde_json::Value>(text)
+        .is_ok_and(|file| file.get("steps_round").is_some());
+    if !rounds && matches!(saved.prefs.setup, Setup::Step(_)) {
+        saved.prefs.steps_round = 0;
+    }
+    saved
 }
 
 pub fn save(path: &Path, saved: &Saved) -> anyhow::Result<()> {
@@ -278,7 +307,10 @@ mod tests {
                 menu_bar: false,
                 download_pictures: false,
                 sidebar: false,
+                settings_sidebar: false,
                 setup: Setup::Step(3),
+                steps_round: 0,
+                opening_seen: true,
             },
             last_version: "0.2.0".into(),
         }
@@ -297,6 +329,7 @@ mod tests {
         let path = scratch();
         let mut fresh = Saved::default();
         fresh.prefs.setup = Setup::New;
+        fresh.prefs.steps_round = 0;
         assert_eq!(load(&path), (fresh, false), "no file: the first time");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "{ nope").unwrap();
@@ -414,6 +447,57 @@ mod tests {
         }
         let hidden: Prefs = serde_json::from_str(r#"{"sidebar": false}"#).unwrap();
         assert!(!hidden.sidebar);
+    }
+
+    #[test]
+    fn the_opening_plays_once_even_where_the_first_steps_are_done() {
+        let path = scratch();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r#"{"setup": "done", "theme": "dark"}"#).unwrap();
+        let (saved, _) = load(&path);
+        assert_eq!(saved.prefs.setup, Setup::Done);
+        assert!(!saved.prefs.opening_seen, "a file from before it");
+        fs::remove_file(&path).unwrap();
+        assert!(!load(&path).0.prefs.opening_seen, "a fresh install");
+        let seen: Prefs = serde_json::from_str(r#"{"opening_seen": true}"#).unwrap();
+        assert!(seen.opening_seen);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_look_chosen_in_a_file_is_passed_over_and_the_rest_kept() {
+        let prefs: Prefs = serde_json::from_str(r#"{"style": "mac", "theme": "dark"}"#).unwrap();
+        assert_eq!(prefs.theme, Theme::Dark);
+        assert!(!serde_json::to_string(&prefs).unwrap().contains("style"));
+    }
+
+    #[test]
+    fn a_file_from_before_rounds_went_through_the_first_and_a_fresh_install_through_none() {
+        let path = scratch();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r#"{"setup": "done"}"#).unwrap();
+        assert_eq!(load(&path).0.prefs.steps_round, FIRST_ROUND);
+        fs::write(&path, r#"{"setup": {"step": 2}}"#).unwrap();
+        assert_eq!(
+            load(&path).0.prefs.steps_round,
+            0,
+            "partway: the rest still show"
+        );
+        fs::write(&path, r#"{"setup": {"step": 2}, "steps_round": 1}"#).unwrap();
+        assert_eq!(load(&path).0.prefs.steps_round, 1);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load(&path).0.prefs.steps_round, 0);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_from_before_settings_could_hide_its_list_shows_it_as_the_main_window_was() {
+        let path = scratch();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r#"{"sidebar": false}"#).unwrap();
+        let prefs = load(&path).0.prefs;
+        assert!(!prefs.sidebar && prefs.settings_sidebar);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
