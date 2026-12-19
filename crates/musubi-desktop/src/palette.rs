@@ -62,6 +62,20 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// `fill` made solid, as over the system's material where the window shows it through:
+    /// what floats over the page hides what is under it. Windows' own dialogs are this base
+    /// (WinUI SolidBackgroundFillColorBase).
+    pub fn solid(&self, fill: Rgba) -> Rgba {
+        let base = rgb(if self.dark { 0x202020 } else { 0xf3f3f3 });
+        let t = fill.a;
+        Rgba {
+            r: base.r + (fill.r - base.r) * t,
+            g: base.g + (fill.g - base.g) * t,
+            b: base.b + (fill.b - base.b) * t,
+            a: 1.0,
+        }
+    }
+
     /// `accent` is the system's own, used by the Mac look alone; the others keep their default.
     pub fn new(look: Look, dark: bool, accent: Option<Rgba>) -> Self {
         let mut palette = match (look, dark) {
@@ -194,15 +208,32 @@ fn mac_light() -> Palette {
     }
 }
 
-/// Windows 11, in solid colours: 8 px corners for panels and 4 px for controls (Windows design
-/// guidance: Geometry, Typography).
+/// Clear where Windows draws Mica behind the window, for it to show; elsewhere (Windows before
+/// 11 22H2, or a scene's preview of this look) the fill.
+fn under_mica(fill: Rgba) -> Rgba {
+    on_mica(fill, rgba(0x00000000))
+}
+
+/// `layer` over Mica, as Windows lays a page over it (WinUI's LayerFillColorDefault), or the
+/// fill where there is none.
+fn on_mica(fill: Rgba, layer: Rgba) -> Rgba {
+    #[cfg(windows)]
+    if crate::mica::available() {
+        return layer;
+    }
+    let _ = layer;
+    fill
+}
+
+/// Windows 11: 8 px corners for panels and 4 px for controls (Windows design guidance:
+/// Geometry, Typography).
 fn windows_dark() -> Palette {
     Palette {
-        window: rgb(0x202020),
-        sidebar: rgb(0x202020),
-        content: rgb(0x282828),
-        canvas: rgb(0x2d2d2d),
-        chrome: rgb(0x202020),
+        window: under_mica(rgb(0x202020)),
+        sidebar: under_mica(rgb(0x202020)),
+        content: on_mica(rgb(0x282828), rgba(0x3a3a3a4d)),
+        canvas: on_mica(rgb(0x2d2d2d), rgba(0xffffff0a)),
+        chrome: under_mica(rgb(0x202020)),
         text: rgb(0xffffff),
         muted: rgba(0xffffff9b),
         card: rgba(0xffffff0d),
@@ -228,11 +259,11 @@ fn windows_dark() -> Palette {
 
 fn windows_light() -> Palette {
     Palette {
-        window: rgb(0xf3f3f3),
-        sidebar: rgb(0xf3f3f3),
-        content: rgb(0xf9f9f9),
-        canvas: rgb(0xffffff),
-        chrome: rgb(0xf3f3f3),
+        window: under_mica(rgb(0xf3f3f3)),
+        sidebar: under_mica(rgb(0xf3f3f3)),
+        content: on_mica(rgb(0xf9f9f9), rgba(0xffffff80)),
+        canvas: on_mica(rgb(0xffffff), rgba(0xffffffb3)),
+        chrome: under_mica(rgb(0xf3f3f3)),
         text: rgb(0x1b1b1b),
         muted: rgba(0x0000009b),
         card: rgb(0xffffff),
@@ -405,7 +436,7 @@ mod tests {
     }
 
     fn all() -> Vec<Palette> {
-        LOOKS
+        let mut all: Vec<Palette> = LOOKS
             .into_iter()
             .flat_map(|look| {
                 [
@@ -413,17 +444,35 @@ mod tests {
                     Palette::new(look, true, None),
                 ]
             })
-            .collect()
+            .collect();
+        // Windows' as it is over Mica, whichever system runs the tests.
+        for dark in [false, true] {
+            let mut over_mica = Palette::new(Look::Windows, dark, None);
+            let (content, canvas) = if dark {
+                (0x3a3a3a4d, 0xffffff0a)
+            } else {
+                (0xffffff80, 0xffffffb3)
+            };
+            over_mica.content = rgba(content);
+            over_mica.canvas = rgba(canvas);
+            over_mica.sidebar = rgba(0x00000000);
+            all.push(over_mica);
+        }
+        all
     }
 
     /// Surfaces text is drawn on. A clear sidebar shows the system's material, which
     /// macOS keeps readable itself.
+    /// Each surface text sits on, as seen: see-through layers over what is under them, down to
+    /// the base Windows draws Mica as.
     fn surfaces(palette: &Palette) -> Vec<(&'static str, Rgba)> {
-        let mut surfaces = vec![("content", palette.content), ("canvas", palette.canvas)];
+        let base = rgb(if palette.dark { 0x202020 } else { 0xf3f3f3 });
+        let page = over(palette.content, base);
+        let mut surfaces = vec![("content", page), ("canvas", over(palette.canvas, page))];
         if palette.sidebar.a > 0.0 {
-            surfaces.push(("sidebar", palette.sidebar));
+            surfaces.push(("sidebar", over(palette.sidebar, base)));
         }
-        surfaces.push(("card", over(palette.card, palette.content)));
+        surfaces.push(("card", over(palette.card, page)));
         surfaces
     }
 

@@ -1,6 +1,7 @@
 //! The menu-bar icon (a tray icon on Windows and Linux) with a native menu, so on macOS
-//! it gets the system's own look, Liquid Glass included. Settings can hide it; Musubi keeps
-//! running, and opening it again shows its window.
+//! it gets the system's own look, Liquid Glass included, and on Linux the desktop's. On
+//! Windows Musubi draws the menu itself (`tray_menu`). Settings can hide the icon; Musubi
+//! keeps running, and opening it again shows its window.
 
 use crate::i18n::msg;
 use std::{cell::RefCell, collections::HashMap, path::Path};
@@ -43,16 +44,16 @@ impl Shown {
 }
 
 #[derive(Clone, PartialEq)]
-struct Labels {
+pub(crate) struct Labels {
     allow: String,
-    open: String,
-    settings: String,
-    updates: String,
-    quit: String,
+    pub open: String,
+    pub settings: String,
+    pub updates: String,
+    pub quit: String,
 }
 
 impl Labels {
-    fn in_lang(l: Lang) -> Self {
+    pub fn in_lang(l: Lang) -> Self {
         Self {
             allow: l.t(msg::ALLOW_MUSUBI_TO_PRESS_KEYS).to_owned(),
             open: l.t(msg::OPEN_MUSUBI).to_owned(),
@@ -64,13 +65,16 @@ impl Labels {
 }
 
 /// A menu item chosen, as the app acts on it.
-enum Click {
+pub(crate) enum Click {
     Device(usize),
     Allow,
     Open,
     Settings,
     Updates,
     Quit,
+    /// The icon right-clicked, at this point on the screen.
+    #[cfg(windows)]
+    Menu(gpui::Point<gpui::Pixels>),
 }
 
 struct Items {
@@ -144,9 +148,12 @@ impl MenuHost {
             crate::icon::tray()
         };
         let mut builder = TrayIconBuilder::new()
-            .with_menu(Box::new(menu.clone()))
             .with_tooltip("Musubi")
             .with_icon_as_template(mac);
+        // Windows draws a tray icon's menu in older Windows' look, light whatever the theme.
+        if !cfg!(windows) {
+            builder = builder.with_menu(Box::new(menu.clone()));
+        }
         match Icon::from_rgba(rgba, width, height) {
             Ok(icon) => builder = builder.with_icon(icon),
             Err(error) => {
@@ -304,12 +311,35 @@ pub fn install(cx: &mut App) {
     };
     // Resolved where the menu lives, which knows its items, then acted on here.
     let (sender, mut clicks) = futures::channel::mpsc::unbounded();
+    #[cfg(windows)]
+    let icon_clicks = sender.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let click = HOST.with(|host| host.borrow().as_ref()?.clicked(&event.id));
         if let Some(click) = click {
             let _ = sender.unbounded_send(click);
         }
     }));
+    #[cfg(windows)]
+    {
+        use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+        let sender = icon_clicks;
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                position,
+                button,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let click = match button {
+                    MouseButton::Left => Click::Open,
+                    MouseButton::Right => Click::Menu(logical(position)),
+                    MouseButton::Middle => return,
+                };
+                let _ = sender.unbounded_send(click);
+            }
+        }));
+    }
     let Some(updater) = start(needs_access, shown.clone()) else {
         return;
     };
@@ -325,23 +355,53 @@ pub fn install(cx: &mut App) {
 
     cx.spawn(async move |cx| {
         while let Some(click) = clicks.next().await {
-            cx.update(|cx| {
-                let model = cx.global::<AppModel>().0.clone();
-                match click {
-                    Click::Device(index) => {
-                        model.update(cx, |model, cx| model.show_device(index, cx));
-                        crate::open_window(cx);
-                    }
-                    Click::Allow => crate::allow_keys(cx),
-                    Click::Open => crate::open_window(cx),
-                    Click::Settings => crate::open_settings(cx, None),
-                    Click::Updates => crate::check_for_updates(cx),
-                    Click::Quit => cx.quit(),
-                }
-            });
+            cx.update(|cx| act(click, cx));
         }
     })
     .detach();
+}
+
+pub(crate) fn act(click: Click, cx: &mut App) {
+    let model = cx.global::<AppModel>().0.clone();
+    match click {
+        Click::Device(index) => {
+            model.update(cx, |model, cx| model.show_device(index, cx));
+            crate::open_window(cx);
+        }
+        Click::Allow => crate::allow_keys(cx),
+        Click::Open => crate::open_window(cx),
+        Click::Settings => crate::open_settings(cx, None),
+        Click::Updates => crate::check_for_updates(cx),
+        Click::Quit => cx.quit(),
+        #[cfg(windows)]
+        Click::Menu(at) => crate::tray_menu::open(at, cx),
+    }
+}
+
+/// A point the tray gave in pixels, in GPUI's points: pixels over the scale of the screen
+/// it is on, as GPUI places windows on Windows.
+#[cfg(windows)]
+fn logical(position: tray_icon::dpi::PhysicalPosition<f64>) -> gpui::Point<gpui::Pixels> {
+    use windows_sys::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint},
+        UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+    };
+    let at = POINT {
+        x: position.x as i32,
+        y: position.y as i32,
+    };
+    let (mut dpi, mut unused) = (96_u32, 0_u32);
+    // SAFETY: plain calls on a point; if they fail, the 96 dpi of an unscaled screen stays.
+    unsafe {
+        let screen = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
+    }
+    let scale = dpi as f32 / 96.0;
+    gpui::point(
+        gpui::px(position.x as f32 / scale),
+        gpui::px(position.y as f32 / scale),
+    )
 }
 
 /// One menu line per device, picture first, rebuilt when what they say changes.
@@ -354,10 +414,12 @@ struct DeviceLines {
 }
 
 #[derive(Clone, PartialEq)]
-struct Line {
-    index: usize,
-    text: String,
-    picture: Picture,
+pub(crate) struct Line {
+    pub index: usize,
+    pub name: String,
+    /// How it is now: connected, its battery, or asleep.
+    pub state: String,
+    pub picture: Picture,
     /// `renders::generation`: a picture that arrives changes it, so the icon is drawn again.
     generation: u64,
 }
@@ -387,7 +449,8 @@ impl DeviceLines {
                 .entry((line.picture, line.generation))
                 .or_insert_with(|| picture(line.picture))
                 .clone();
-            let item = IconMenuItem::new(&line.text, true, icon, None);
+            let text = format!("{}  ·  {}", line.name, line.state);
+            let item = IconMenuItem::new(&text, true, icon, None);
             if let Err(error) = menu.insert(&item, first + offset) {
                 tracing::warn!(%error, "could not list a device in the menu-bar menu");
             }
@@ -398,7 +461,7 @@ impl DeviceLines {
 }
 
 /// What the menu says of each device: its name and how it is now.
-fn lines(model: &Model) -> Vec<Line> {
+pub(crate) fn lines(model: &Model) -> Vec<Line> {
     let l = model.prefs.language.resolve();
     model
         .devices
@@ -427,7 +490,8 @@ fn lines(model: &Model) -> Vec<Line> {
             };
             Line {
                 index,
-                text: format!("{name}  ·  {state}"),
+                name,
+                state,
                 picture: Picture::of(&entry.info.id),
                 generation: crate::renders::generation(),
             }
