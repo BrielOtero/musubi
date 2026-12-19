@@ -82,6 +82,9 @@ pub struct DeviceInfo {
     /// Over Bluetooth some controls never reach Musubi.
     pub bluetooth: bool,
     pub memory: Memory,
+    /// The product id on each link the mouse supports, which tells models apart that share
+    /// a name; empty where the protocol does not say.
+    pub models: Vec<u16>,
 }
 
 /// Controls that reach Musubi only once the mouse's own memory is changed, as a gaming
@@ -278,6 +281,7 @@ pub fn any_mouse() -> DeviceInfo {
         native: None,
     };
     DeviceInfo {
+        models: Vec::new(),
         id: ANY_MOUSE.to_owned(),
         name: "Any mouse".to_owned(),
         controls: vec![

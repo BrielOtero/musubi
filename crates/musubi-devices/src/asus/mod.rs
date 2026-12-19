@@ -154,6 +154,7 @@ pub fn catalog() -> Vec<DeviceInfo> {
 impl Model {
     pub fn info(&self) -> DeviceInfo {
         DeviceInfo {
+            models: Vec::new(),
             id: format!("ASUS:{}", self.name),
             name: self.name.into(),
             controls: self.controls.to_vec(),
@@ -214,6 +215,7 @@ impl Model {
             })
             .collect();
         DeviceInfo {
+            models: Vec::new(),
             controls: self
                 .controls
                 .iter()

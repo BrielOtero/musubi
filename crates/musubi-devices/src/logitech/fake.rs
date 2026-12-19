@@ -72,6 +72,8 @@ pub struct State {
     /// Feature id to index on the mouse in `SLOT`.
     pub features: HashMap<u16, u8>,
     pub name: &'static str,
+    /// Its product id over the air, which getDeviceInfo reports.
+    pub product: u16,
     /// The battery reply's first three bytes: percent, level, status.
     pub battery: [u8; 3],
     pub dpi: u16,
@@ -129,6 +131,7 @@ impl Default for State {
                 (0x2150, THUMB_WHEEL_INDEX),
             ]),
             name: "MX Master 3S",
+            product: 0xb034,
             // 68 % and discharging.
             battery: [68, 0x04, 0x00],
             dpi: 1000,
@@ -271,7 +274,11 @@ impl State {
             }
             // Protocol 4.5, with the ping byte echoed.
             (0x00, 1) => vec![0x04, 0x05, params[2]],
-            (FIRMWARE_INDEX, 0) => IDENTITY.to_vec(),
+            (FIRMWARE_INDEX, 0) => {
+                let mut identity = IDENTITY;
+                identity[7..9].copy_from_slice(&self.product.to_be_bytes());
+                identity.to_vec()
+            }
             (NAME_INDEX, 0) => vec![u8::try_from(self.name.len()).ok()?],
             (NAME_INDEX, 1) => {
                 let rest = self.name.as_bytes().get(usize::from(params[0])..)?;

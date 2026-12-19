@@ -499,6 +499,16 @@ impl<T: Transport> Mice<T> {
             return Ok(None);
         }
         let name = self.client.name(index)?;
+        let mut models: Vec<u16> = self
+            .client
+            .identity(index)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read the mouse's product ids");
+                None
+            })
+            .map(|identity| identity.links.iter().map(|(_, pid)| *pid).collect())
+            .unwrap_or_default();
+        models.extend(wireless_pid.filter(|pid| !models.contains(pid)));
         let options = self.client.dpi_options(index)?;
         let table = match self.client.controls(index) {
             Ok(table) => table,
@@ -591,6 +601,7 @@ impl<T: Transport> Mice<T> {
         let info = DeviceInfo {
             id: format!("Logitech:{name}"),
             name,
+            models,
             controls: buttons.chain(wheel_controls).collect(),
             limits: Some(limits(&options)),
             through_system,
@@ -1044,6 +1055,11 @@ mod tests {
         let said = mice.start().expect("started");
         let info = connected(&said).expect("the mouse connects");
         assert_eq!(info.id, ID);
+        assert!(
+            info.models.contains(&0xb034),
+            "its product ids, for its picture: {:x?}",
+            info.models
+        );
         let names: Vec<&str> = info.controls.iter().map(|control| control.name).collect();
         // The fake answers with the MX Master 4's table, haptic panel and all.
         assert_eq!(

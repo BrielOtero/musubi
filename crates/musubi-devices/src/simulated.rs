@@ -38,38 +38,41 @@ struct Logitech {
 
 /// One of each mouse the window pictures or treats differently. Their features and controls
 /// are those of `fake`'s captures, less what each model is known to lack.
-const LOGITECH: [Logitech; 8] = [
+const LOGITECH: [Logitech; 9] = [
     Logitech {
         connection: Connection::Bolt,
         percent: 82,
-        set_up: |state| state.name = "MX Master 4",
+        set_up: |state| {
+            state.name = "MX Master 4";
+            state.product = 0xb042;
+        },
     },
     Logitech {
         connection: Connection::Bolt,
         percent: 68,
-        set_up: |state| mx_master(state, "MX Master 3S"),
+        set_up: |state| mx_master(state, "MX Master 3S", 0xb034),
     },
     Logitech {
         connection: Connection::Bluetooth,
         percent: 45,
-        set_up: |state| mx_master(state, "MX Master 3"),
+        set_up: |state| mx_master(state, "MX Master 3", 0xb023),
     },
     Logitech {
         connection: Connection::Bolt,
         percent: 31,
-        set_up: |state| mx_master(state, "MX Master 2S"),
+        set_up: |state| mx_master(state, "MX Master 2S", 0xb019),
     },
     Logitech {
         connection: Connection::Bolt,
         percent: 12,
-        set_up: |state| mx_master(state, "Wireless Mouse MX Master"),
+        set_up: |state| mx_master(state, "Wireless Mouse MX Master", 0xb012),
     },
-    // No picture of its own.
     Logitech {
         connection: Connection::Bolt,
         percent: 90,
         set_up: |state| {
             state.name = "Signature M650";
+            state.product = 0xb02a;
             state.features.remove(&feature::SMART_SHIFT_TUNABLE);
             state.features.remove(&feature::THUMB_WHEEL);
             state.keep_controls(&[cid::LEFT, cid::RIGHT, cid::MIDDLE, cid::BACK, cid::FORWARD]);
@@ -79,17 +82,24 @@ const LOGITECH: [Logitech; 8] = [
     Logitech {
         connection: Connection::Wired,
         percent: 0,
-        set_up: |state| gaming(state, "G203 Prodigy Gaming Mouse", 256),
+        set_up: |state| gaming(state, "G203 Prodigy Gaming Mouse", 0xc084, 256),
     },
     Logitech {
         connection: Connection::Wired,
         percent: 0,
-        set_up: |state| gaming(state, "G203 LIGHTSYNC Gaming Mouse", 255),
+        set_up: |state| gaming(state, "G203 LIGHTSYNC Gaming Mouse", 0xc092, 255),
+    },
+    // Its name alone would be taken for the older PRO: only its product id tells.
+    Logitech {
+        connection: Connection::Wired,
+        percent: 0,
+        set_up: |state| gaming(state, "PRO X", 0x4093, 256),
     },
 ];
 
-fn mx_master(state: &mut State, name: &'static str) {
+fn mx_master(state: &mut State, name: &'static str, product: u16) {
     state.name = name;
+    state.product = product;
     state.features.remove(&feature::SMART_SHIFT_TUNABLE);
     state
         .features
@@ -106,7 +116,8 @@ fn mx_master(state: &mut State, name: &'static str) {
     ]);
 }
 
-fn gaming(state: &mut State, name: &'static str, sector_size: u16) {
+fn gaming(state: &mut State, name: &'static str, product: u16, sector_size: u16) {
+    state.product = product;
     for lacked in [
         feature::SMART_SHIFT_TUNABLE,
         feature::HIRES_WHEEL,

@@ -917,6 +917,7 @@ const G_DPI: u16 = 1 << 10;
 /// A G203 on its cable: its DPI button reaches Musubi once its memory sends F16.
 fn g203(written: u16) -> DeviceInfo {
     DeviceInfo {
+        models: Vec::new(),
         id: "Logitech:G203".into(),
         name: "G203".into(),
         controls: vec![musubi_devices::Control {
