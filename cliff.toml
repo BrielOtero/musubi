@@ -43,7 +43,13 @@ split_commits = false
 # Only release tags: the rolling dev pre-release has a tag of its own.
 tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
 sort_commits = "newest"
+# Notes for people, not for the history: a published subject that later work made untrue, or
+# that only readies another change, is put right or left out here, since pushed commits stay.
+commit_preprocessors = [
+  { pattern = "^(feat\\(desktop\\): first steps in rounds), and one onigiri in every window", replace = "$1" },
+]
 commit_parsers = [
+  { message = "^feat\\(devices\\): tell Logitech mice apart by their product ids", skip = true },
   { message = "^chore\\(release\\)", group = "release" },
   { message = "^feat", group = "New" },
   { message = "^fix", group = "Fixed" },
