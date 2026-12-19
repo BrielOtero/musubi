@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/musubi-dark.webp">
-    <img src=".github/musubi-light.webp" width="880" alt="The onigiri and the word musubi, with a trail of rice grains leading to Musubi's window, where a mouse button is given gestures.">
+    <img src=".github/musubi-light.webp" width="880" alt="The onigiri and the word musubi, with a trail of rice grains leading to Musubi's window, where the MX Master 4's gesture button is given four directions and a tap.">
   </picture>
 </p>
 
