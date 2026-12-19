@@ -7,9 +7,13 @@ pub(super) const TOOLBAR_PADDING: f32 = 20.0;
 /// Kept clear right of macOS's window buttons, which sit over the toolbar once the sidebar
 /// is hidden.
 const BUTTONS_MARGIN: f32 = 14.0;
-/// The smallest window the Buttons page fits in: ten controls listed beside the editor.
-pub(crate) const MIN_WIDTH: f32 = 960.0;
-pub(crate) const MIN_HEIGHT: f32 = 620.0;
+/// The smallest window: the Buttons page shows the mouse or the editor, one at a time, and
+/// what is taller than the window scrolls.
+pub(crate) const MIN_WIDTH: f32 = 560.0;
+pub(crate) const MIN_HEIGHT: f32 = 480.0;
+/// The narrowest window the sidebar sits beside the page in: the Buttons page's ten controls
+/// listed beside the editor. Narrower, it comes over the page when asked for.
+pub(super) const SIDEBAR_FITS: f32 = 960.0;
 
 pub(super) struct Plan {
     /// The sidebar's width, from 0 while hidden to `SIDEBAR`, passing between as it slides.
@@ -51,8 +55,14 @@ pub(super) fn plan(sizes: Sizes) -> Plan {
         sidebar,
         content_width: (width - sidebar).max(0.0),
         body_height: (height - chrome - TOOLBAR).max(0.0),
-        toolbar_start: TOOLBAR_PADDING.max(buttons_end + BUTTONS_MARGIN - sidebar),
+        toolbar_start: toolbar_start(buttons_end, sidebar),
     }
+}
+
+/// Room before the toolbar's first button, clear of macOS's window buttons ending at
+/// `buttons_end` once a sidebar `sidebar` wide no longer holds them.
+pub(super) fn toolbar_start(buttons_end: f32, sidebar: f32) -> f32 {
+    TOOLBAR_PADDING.max(buttons_end + BUTTONS_MARGIN - sidebar)
 }
 
 /// A mouse picture's square, in pixels.
@@ -81,8 +91,8 @@ mod tests {
     /// The smallest window with the sidebar shown, and no window buttons or title bar.
     fn sizes() -> Sizes {
         Sizes {
-            width: MIN_WIDTH,
-            height: MIN_HEIGHT,
+            width: SIDEBAR_FITS,
+            height: 620.0,
             chrome: 0.0,
             buttons_end: 0.0,
             sidebar: SIDEBAR,
@@ -102,7 +112,7 @@ mod tests {
     fn a_hidden_sidebar_leaves_the_toolbar_clear_of_the_window_buttons() {
         let hidden = mac(0.0);
         assert!(!hidden.shows_sidebar());
-        assert_eq!(hidden.content_width, MIN_WIDTH);
+        assert_eq!(hidden.content_width, SIDEBAR_FITS);
         assert_eq!(hidden.toolbar_start, MAC_BUTTONS_END + BUTTONS_MARGIN);
         assert_eq!(
             mac(SIDEBAR).toolbar_start,
@@ -137,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn at_the_smallest_window_the_photo_keeps_its_room_beside_the_editor() {
+    fn at_the_smallest_window_with_the_sidebar_the_photo_keeps_its_room_beside_the_editor() {
         let plan = plan(sizes());
         let stage = super::super::buttons::stage_width(plan.content_width);
         assert!(stage >= 360.0, "{stage}");

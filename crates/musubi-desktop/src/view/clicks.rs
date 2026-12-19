@@ -33,6 +33,8 @@ use crate::{
 /// The mice answer from threads of their own, in real time.
 const PATIENCE: Duration = Duration::from_secs(15);
 const SMALLEST: (f32, f32) = (super::MIN_WIDTH, super::MIN_HEIGHT);
+/// The smallest window with the sidebar beside the page, where most of these tests run.
+const DOCKED: (f32, f32) = (super::plan::SIDEBAR_FITS, 620.0);
 const OPENING: (f32, f32) = (1360.0, 800.0);
 /// Tall enough for the whole of the Customize… sheet, which scrolls in a smaller one.
 const ROOMY: (f32, f32) = (1360.0, 1200.0);
@@ -102,7 +104,7 @@ impl Bench {
         };
         bench.wait("every mouse to connect and be read", |bench| {
             bench.model.read_with(&bench.cx, |model, _| {
-                model.devices.len() == 10
+                model.devices.len() == 11
                     && model.devices.iter().all(|entry| {
                         entry.connected
                             && (entry.info.id == musubi_devices::ANY_MOUSE
@@ -294,24 +296,35 @@ fn every_page_draws_for_every_mouse() {
 
 #[test]
 fn on_home_the_mouse_in_hand_keeps_its_words_out_of_the_next() {
-    for (size, beside) in [(OPENING, 3), (SMALLEST, 1)] {
+    for (size, beside) in [(OPENING, true), (SMALLEST, false)] {
         let mut bench = Bench::new(Kind::Main, size, &nothing_set());
         bench.show(|view, _| view.page = Page::Home);
         bench.rest();
         let words = bench.find("in-hand-text").expect("what its buttons do");
-        let next = bench.find("beside-1").expect("the mouse beside it");
-        assert!(words.right() <= next.left(), "{words:?} runs into {next:?}");
+        let next = bench.find("beside-1").expect("the next mouse");
+        if beside {
+            assert!(words.right() <= next.left(), "{words:?} runs into {next:?}");
+        } else {
+            assert!(
+                words.bottom() <= next.top(),
+                "{next:?} is not under {words:?}"
+            );
+            assert!(
+                next.right() <= px(size.0),
+                "{next:?} runs out of the window"
+            );
+        }
         assert!(words.size.width > px(100.0), "squeezed to {words:?}");
         let shown = (1..10)
             .filter(|index| bench.find(&format!("beside-{index}")).is_some())
             .count();
-        assert_eq!(shown, beside, "at {size:?}");
+        assert_eq!(shown, 3, "every other mouse at {size:?}");
     }
 }
 
 #[test]
 fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     let offer = |bench: &mut Bench, version: &str, delivery: Delivery| {
         let release = Release {
             version: Version::parse(version).expect("a version"),
@@ -330,7 +343,7 @@ fn an_update_is_offered_in_the_sidebar_once_it_can_be_installed() {
     assert!(bench.find("offer-card").is_none(), "still downloading");
 
     offer(&mut bench, "9.0.0", Delivery::Ready(Staged::default()));
-    bench.assert_inside("offer-install", SMALLEST, "the smallest window");
+    bench.assert_inside("offer-install", DOCKED, "the smallest window");
     let seat = |bench: &mut Bench| {
         bench
             .view
@@ -379,7 +392,7 @@ impl Bench {
 
     /// Where onigiris are drawn, by seat.
     fn onigiris(&mut self) -> Vec<Seat> {
-        [Seat::Home, Seat::Card, Seat::WhatsNew]
+        [Seat::Home, Seat::Card, Seat::WhatsNew, Seat::Toolbar]
             .into_iter()
             .filter(|seat| self.find(&format!("onigiri-{seat:?}")).is_some())
             .collect()
@@ -430,7 +443,7 @@ impl Bench {
 
 #[test]
 fn one_onigiri_goes_to_the_card_to_what_s_new_and_back() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.hold(10_000.0);
     assert_eq!(bench.onigiris(), [Seat::Home]);
     bench.offer();
@@ -442,6 +455,92 @@ fn one_onigiri_goes_to_the_card_to_what_s_new_and_back() {
     bench.assert_travels(Some(Seat::WhatsNew), Seat::Card);
     bench.send(|view, _| view.offer_closed = Some(Instant::now()));
     bench.assert_travels(Some(Seat::Card), Seat::Home);
+}
+
+#[test]
+fn hiding_the_sidebar_sends_the_onigiri_to_the_toolbar_and_back() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
+    bench.hold(10_000.0);
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.hold(0.0);
+    bench.assert_travels(Some(Seat::Home), Seat::Toolbar);
+    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.hold(0.0);
+    bench.assert_travels(Some(Seat::Toolbar), Seat::Home);
+}
+
+#[test]
+fn settings_hides_its_list_of_sections_and_brings_it_back_on_its_own() {
+    let mut bench = Bench::new(
+        Kind::Settings(Section::General),
+        super::SETTINGS_SIZE,
+        &nothing_set(),
+    );
+    bench.hold(10_000.0);
+    let width = |bench: &mut Bench| bench.find("settings-list").map(|list| list.size.width);
+    assert!(
+        width(&mut bench).is_some_and(|w| w > px(100.0)),
+        "listed at first"
+    );
+    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.rest();
+    assert_eq!(width(&mut bench), None, "hidden");
+    let prefs = bench.model.read_with(&bench.cx, |model, _| model.prefs);
+    assert!(
+        !prefs.settings_sidebar && prefs.sidebar,
+        "the main window's sidebar stays"
+    );
+    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.rest();
+    assert!(width(&mut bench).is_some_and(|w| w > px(100.0)), "back");
+}
+
+#[test]
+fn welcome_again_plays_the_opening_and_the_first_steps_from_the_start() {
+    let mut bench = Bench::new(
+        Kind::Settings(Section::General),
+        super::SETTINGS_LEAST,
+        &nothing_set(),
+    );
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.saw_opening(cx);
+        model.finish_steps(cx);
+        model.welcome_again(cx);
+        assert!(!model.prefs.opening_seen, "the opening is due");
+        model.take_first_opening(cx);
+        assert_eq!(model.prefs.setup, Setup::Step(0), "as on the first day");
+        model.take_steps_due(true, cx);
+        assert_eq!(
+            model.prefs.setup,
+            crate::prefs::Setup::Step(super::after_opening(0))
+        );
+    });
+}
+
+#[test]
+fn a_narrow_settings_window_brings_its_list_over_the_page() {
+    let mut bench = Bench::new(
+        Kind::Settings(Section::General),
+        super::SETTINGS_LEAST,
+        &nothing_set(),
+    );
+    bench.rest();
+    assert!(
+        bench.find("settings-list").is_none(),
+        "no room beside the page"
+    );
+    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.rest();
+    assert!(bench.find("settings-list").is_some(), "over the page");
+    bench.click("peek-scrim");
+    bench.rest();
+    assert!(bench.find("settings-list").is_none(), "put away");
+    let prefs = bench.model.read_with(&bench.cx, |model, _| model.prefs);
+    assert!(
+        prefs.settings_sidebar,
+        "the saved choice stays for a wider window"
+    );
 }
 
 #[test]
@@ -462,8 +561,69 @@ fn in_settings_the_onigiri_lands_in_about_and_goes_to_what_s_new() {
 }
 
 #[test]
+fn leaving_about_takes_the_onigiri_away_at_once_with_no_rice_on_the_next_page() {
+    let mut bench = Bench::new(
+        Kind::Settings(Section::About),
+        super::SETTINGS_LEAST,
+        &nothing_set(),
+    );
+    bench.hold(10_000.0);
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+    bench.send(|view, cx| view.show_section(Section::General, cx));
+    bench.hold(0.0);
+    assert!(bench.onigiris().is_empty());
+    let flying = bench
+        .view
+        .read_with(&bench.cx, |view, _| view.onigiri_trip().is_some());
+    assert!(!flying, "no burst of rice where it no longer is");
+    assert!(
+        bench
+            .model
+            .read_with(&bench.cx, |model, _| !model.onigiri_in_settings),
+        "given back to the main window"
+    );
+}
+
+#[test]
+fn the_main_window_has_no_onigiri_while_settings_shows_it() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
+    bench.hold(10_000.0);
+    assert_eq!(bench.onigiris(), [Seat::Home]);
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.hold_onigiri_in_settings(true, cx);
+    });
+    bench.hold(0.0);
+    assert!(bench.onigiris().is_empty(), "one in all");
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.hold_onigiri_in_settings(false, cx);
+    });
+    bench.hold(0.0);
+    bench.assert_travels(None, Seat::Home);
+}
+
+#[test]
+fn the_onigiri_travels_back_to_the_main_window_behind_settings_once_settings_lets_it_go() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
+    bench.hold(10_000.0);
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.hold_onigiri_in_settings(true, cx);
+    });
+    bench.hold(0.0);
+    bench.cx.deactivate_window();
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.hold_onigiri_in_settings(false, cx);
+    });
+    bench.hold(0.0);
+    let flying = bench
+        .view
+        .read_with(&bench.cx, |view, _| view.onigiri_trip().is_some());
+    assert!(flying, "it travels in, not just there");
+    bench.assert_travels(None, Seat::Home);
+}
+
+#[test]
 fn the_onigiri_waits_for_the_window_to_be_in_front_to_travel() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.hold(10_000.0);
     bench.cx.deactivate_window();
     bench.offer();
@@ -482,7 +642,7 @@ fn the_onigiri_waits_for_the_window_to_be_in_front_to_travel() {
 
 #[test]
 fn an_update_found_behind_another_window_is_offered_a_moment_after_it_comes_to_the_front() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.cx.deactivate_window();
     bench.find_update();
     std::thread::sleep(Duration::from_secs(1));
@@ -507,7 +667,7 @@ fn an_update_found_behind_another_window_is_offered_a_moment_after_it_comes_to_t
 
 #[test]
 fn the_onigiri_lands_flat_bounces_tall_and_never_sinks_below_its_place() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.hold(10_000.0);
     bench.offer();
     bench.hold(0.0);
@@ -530,8 +690,8 @@ fn the_onigiri_lands_flat_bounces_tall_and_never_sinks_below_its_place() {
 }
 
 #[test]
-fn the_flight_stays_inside_the_smallest_window() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+fn the_flight_stays_inside_the_smallest_window_with_the_sidebar() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.hold(10_000.0);
     bench.offer();
     bench.hold(0.0);
@@ -540,7 +700,7 @@ fn the_flight_stays_inside_the_smallest_window() {
     for step in 0..=20 {
         let at = teleport::along(from.center(), to.center(), step as f32 / 20.0);
         assert!(
-            at.x > px(0.0) && at.x < px(SMALLEST.0) && at.y > px(0.0) && at.y < px(SMALLEST.1),
+            at.x > px(0.0) && at.x < px(DOCKED.0) && at.y > px(0.0) && at.y < px(DOCKED.1),
             "{at:?}"
         );
     }
@@ -548,7 +708,7 @@ fn the_flight_stays_inside_the_smallest_window() {
 
 /// The window at the first of the first steps, with the ProArt shown.
 fn first_time() -> Bench {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.model.update(&mut bench.cx, |model, cx| {
         let index = model
             .devices
@@ -557,8 +717,10 @@ fn first_time() -> Bench {
             .expect("that mouse");
         model.select(index, cx);
         model.set_setup(Setup::New, cx);
-        assert!(model.take_first_opening(cx), "the first time");
-        assert!(!model.take_first_opening(cx), "and only once");
+        model.take_first_opening(cx);
+        assert_eq!(model.prefs.setup, Setup::Step(0), "the first time");
+        model.take_first_opening(cx);
+        assert_eq!(model.prefs.setup, Setup::Step(0), "and only once");
     });
     bench.turn();
     bench
@@ -596,8 +758,16 @@ impl Bench {
 #[test]
 fn the_first_steps_set_a_button_and_end_at_home() {
     let mut bench = first_time();
-    bench.click_to("first-next", 1);
-    bench.assert_inside("first-next", SMALLEST, "the smallest window");
+    bench.click("first-next");
+    assert_eq!(
+        bench.step(),
+        Setup::Step(0),
+        "the onigiri is made where the heap lay before it moves on"
+    );
+    bench.wait("the next step once it is made", |bench| {
+        bench.step() == Setup::Step(1)
+    });
+    bench.assert_inside("first-next", DOCKED, "the smallest window");
     // The permission is only asked for where it is missing.
     bench.click_to("first-next", 3);
     bench.click("first-Back-0");
@@ -617,7 +787,7 @@ fn the_first_steps_set_a_button_and_end_at_home() {
     bench.fire(Action::Media(0xe9));
     assert!(bench.find("first-next").is_none(), "one direction, twice");
     bench.fire(Action::Media(0xb5));
-    bench.assert_inside("first-next", SMALLEST, "two directions work");
+    bench.assert_inside("first-next", DOCKED, "two directions work");
     bench.click_to("first-next", 5);
     bench.click("first-finish");
     bench.wait("Home", |bench| {
@@ -648,7 +818,7 @@ fn going_back_takes_the_choice_back_and_can_choose_again() {
         bench.saved(MD301, &back_bit(&bench)).is_null(),
         "the button is its own again"
     );
-    bench.assert_inside("first-idea-0", SMALLEST, "another action to choose");
+    bench.assert_inside("first-idea-0", DOCKED, "another action to choose");
     bench.click("first-back");
     assert!(
         bench.find("first-idea-0").is_none(),
@@ -660,6 +830,19 @@ fn going_back_takes_the_choice_back_and_can_choose_again() {
 }
 
 #[test]
+fn the_first_steps_never_draw_a_mouse_that_is_not_here() {
+    let mut bench = first_time();
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.apply(Event::Disconnected(MD301.into()), cx);
+    });
+    bench.wait("any mouse to stand in", |bench| {
+        bench.model.read_with(&bench.cx, |model, _| {
+            model.current().id == musubi_devices::ANY_MOUSE
+        })
+    });
+}
+
+#[test]
 fn putting_the_button_off_leaves_the_mouse_as_it_was() {
     let mut bench = first_time();
     bench.click_to("first-next", 1);
@@ -667,7 +850,7 @@ fn putting_the_button_off_leaves_the_mouse_as_it_was() {
     bench.click("first-Back-0");
     bench.click_to("first-later", 5);
     assert!(bench.saved(MD301, &back_bit(&bench)).is_null());
-    bench.assert_inside("first-finish", SMALLEST, "the way on");
+    bench.assert_inside("first-finish", DOCKED, "the way on");
 }
 
 #[test]
@@ -688,6 +871,39 @@ fn the_first_steps_carry_on_where_they_were() {
     });
     bench.show(|view, _| view.first = super::setup::FirstSteps::new());
     bench.wait("the choice again", |bench| bench.step() == Setup::Step(3));
+}
+
+#[test]
+fn the_opening_makes_the_onigiri_so_a_first_launch_starts_at_the_mouse() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
+    bench.model.update(&mut bench.cx, |model, cx| {
+        let prefs = model.prefs;
+        model.set_prefs(
+            crate::prefs::Prefs {
+                steps_round: super::STEPS_ROUND,
+                ..prefs
+            },
+            cx,
+        );
+        model.take_steps_due(true, cx);
+        assert_eq!(
+            model.prefs.setup,
+            Setup::Done,
+            "nothing new for one who went through"
+        );
+        model.set_setup(Setup::New, cx);
+        model.take_first_opening(cx);
+        model.take_steps_due(true, cx);
+        assert_eq!(model.prefs.setup, Setup::Step(1), "past the rice");
+    });
+}
+
+#[test]
+fn a_newer_round_of_steps_starts_where_it_begins() {
+    assert_eq!(super::first_step_due(super::STEPS_ROUND), None);
+    assert_eq!(super::first_step_due(0), Some(0));
+    assert_eq!(super::after_opening(0), 1);
+    assert_eq!(super::after_opening(3), 3);
 }
 
 #[test]
@@ -789,13 +1005,84 @@ fn one_direction_is_held_from_its_own_options() {
     assert!(saved["gesture"]["down"].get("hold").is_none(), "{saved}");
 }
 
+#[test]
+fn a_step_saved_by_a_newer_version_shows_the_last_step_here() {
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
+    bench.model.update(&mut bench.cx, |model, cx| {
+        model.set_setup(crate::prefs::Setup::Step(super::setup::DONE + 3), cx);
+    });
+    bench.hold(10_000.0);
+    assert!(
+        bench.find("first-finish").is_some(),
+        "the last step, not a crash"
+    );
+}
+
+#[test]
+fn a_narrow_window_brings_the_sidebar_over_the_page_and_a_click_puts_it_away() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    bench.hold(10_000.0);
+    assert!(
+        bench.find("sidebar-top").is_none(),
+        "no room beside the page"
+    );
+    assert_eq!(bench.onigiris(), [Seat::Toolbar]);
+    bench.send(|view, cx| view.toggle_sidebar(cx));
+    bench.hold(0.0);
+    bench.assert_travels(Some(Seat::Toolbar), Seat::Home);
+    bench.hold(10_000.0);
+    bench.rest();
+    assert!(bench.find("sidebar-top").is_some(), "over the page");
+    let prefs = bench.model.read_with(&bench.cx, |model, _| model.prefs);
+    assert!(prefs.sidebar, "the saved choice stays for a wider window");
+    bench.click("peek-scrim");
+    bench.hold(10_000.0);
+    bench.rest();
+    assert!(bench.find("sidebar-top").is_none(), "put away");
+}
+
+#[test]
+fn a_narrow_window_shows_the_mouse_or_the_editor_one_at_a_time() {
+    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    bench.open(MX_3S, "Gesture");
+    bench.show(|view, cx| view.back_to_the_mouse(cx));
+    bench.rest();
+    assert!(bench.find("control-0").is_some(), "the mouse's controls");
+    assert!(bench.find("mode-2").is_none(), "no editor beside them");
+    let gesture = bench.view.update(&mut bench.cx, |view, cx| {
+        let controls = view.controls(cx);
+        controls
+            .iter()
+            .position(|found| found.spot.name == "Gesture")
+    });
+    bench.click(&format!("control-{}", gesture.expect("Gesture")));
+    bench.rest();
+    assert!(
+        bench.find("control-0").is_none(),
+        "the editor in place of the mouse"
+    );
+    bench.assert_inside("mode-2", SMALLEST, "the editor");
+    bench.assert_inside("back", SMALLEST, "the way back");
+    bench.click("back");
+    bench.rest();
+    assert!(bench.find("control-0").is_some(), "the mouse again");
+    assert!(bench.find("back").is_none());
+    bench.click(&format!("control-{}", gesture.expect("Gesture")));
+    bench.show(|view, cx| view.show_device(0, cx));
+    bench.rest();
+    assert!(
+        bench.find("back").is_none(),
+        "another mouse starts at its picture"
+    );
+}
+
 /// From the question to the mouse's own memory and back, through the agent.
 #[test]
 fn a_mouses_memory_changes_only_once_agreed_and_is_given_back() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     bench.open(G203, "DPI");
     bench.click("mode-2");
-    bench.assert_inside("memory-cancel", SMALLEST, "asked first");
+    bench.assert_inside("memory-cancel", DOCKED, "asked first");
     bench.click("memory-cancel");
     bench.rest();
     assert!(!bench.written(G203));
@@ -811,8 +1098,8 @@ fn a_mouses_memory_changes_only_once_agreed_and_is_given_back() {
     bench.click("preset-1");
     bench.wait("the mouse to be written", |bench| bench.written(G203));
     assert!(bench.saved(G203, DPI).get("gesture").is_some());
-    bench.assert_inside("restore-mouse", SMALLEST, "the way back shows");
-    bench.assert_inside("memory-warning", SMALLEST, "all of what it says");
+    bench.assert_inside("restore-mouse", DOCKED, "the way back shows");
+    bench.assert_inside("memory-warning", DOCKED, "all of what it says");
     bench.click("restore-mouse");
     bench.wait("the mouse to be given back", |bench| !bench.written(G203));
     assert_eq!(bench.saved(G203, DPI), Value::Null);
@@ -820,7 +1107,7 @@ fn a_mouses_memory_changes_only_once_agreed_and_is_given_back() {
 
 #[test]
 fn a_settings_file_that_could_not_be_read_is_kept_by_the_first_change() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     let file = bench.folder.join("config.json");
     let kept = bench.folder.join("config.broken.json");
     std::fs::write(&file, "{ broken").expect("broken");
@@ -840,7 +1127,7 @@ fn a_settings_file_that_could_not_be_read_is_kept_by_the_first_change() {
 
 #[test]
 fn a_settings_file_that_cannot_be_kept_is_never_written_over() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     // A file where the folder was, so nothing in it can be moved or written.
     std::fs::remove_dir_all(&bench.folder).expect("removed");
     std::fs::write(&bench.folder, "in the way").expect("blocked");
@@ -863,7 +1150,7 @@ fn a_settings_file_that_cannot_be_kept_is_never_written_over() {
 
 #[test]
 fn a_broken_settings_file_deleted_meanwhile_does_not_stop_saving() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     std::fs::remove_file(bench.folder.join("config.json")).expect("removed");
     bench
         .model
@@ -983,7 +1270,7 @@ fn a_nudge_goes_to_the_mouse_it_was_made_on() {
 #[test]
 fn an_apps_icon_loads_after_the_frame_that_asked_for_it() {
     const CALENDAR: &str = "/System/Applications/Calendar.app/Contents/MacOS/Calendar";
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     let icon = |bench: &Bench| {
         bench
             .view
@@ -1012,7 +1299,7 @@ fn restoring_the_mice_gives_back_every_one() {
 /// The report is only as useful as what the person can send, so it is copied whole.
 #[test]
 fn a_report_fits_the_smallest_window_and_is_copied_whole() {
-    let mut bench = Bench::new(Kind::Main, SMALLEST, &nothing_set());
+    let mut bench = Bench::new(Kind::Main, DOCKED, &nothing_set());
     let heard = vec![
         (
             Duration::from_millis(1_500),
@@ -1025,7 +1312,7 @@ fn a_report_fits_the_smallest_window_and_is_copied_whole() {
         view.set_overlay(Overlay::Report, cx);
     });
     for button in ["report-close", "report-copy", "report-issue"] {
-        bench.assert_inside(button, SMALLEST, "the report");
+        bench.assert_inside(button, DOCKED, "the report");
     }
     bench.click("report-copy");
     let copied = bench

@@ -4,9 +4,9 @@
 
 use crate::i18n::msg;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Decorations, FontWeight, Hsla, InteractiveElement as _,
+    AnyElement, App, ClickEvent, Context, Decorations, FontWeight, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextRun, Window, div, img,
+    StatefulInteractiveElement as _, Styled as _, TextRun, Window, WindowControlArea, div, img,
     prelude::FluentBuilder as _, px, rgb, rgba,
 };
 
@@ -34,10 +34,11 @@ const CAPSULE_FRAME: f32 = 8.0;
 const TAB_FONT: f32 = 13.0;
 
 /// The title bar Musubi draws for a look, if any. macOS draws its own; GNOME expects the
-/// toolbar to be the header bar; Windows' is 32 px (Windows design guidance: Title bar).
+/// toolbar to be the header bar; Windows' is 48 px, as for a title bar that holds controls
+/// (Windows design guidance: Title bar).
 pub(super) fn chrome_height(look: Look) -> f32 {
     match look {
-        Look::Windows => 32.0,
+        Look::Windows => 48.0,
         Look::Kde => 30.0,
         Look::Mac | Look::Gnome => 0.0,
     }
@@ -50,9 +51,27 @@ pub(super) fn framed_by_system(window: &Window) -> bool {
     cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server)
 }
 
+/// Title bars, and the buttons on them.
+pub(super) trait TitleBar: InteractiveElement + Sized {
+    /// Makes this the part of a title bar the window is moved by. macOS and Linux move it when
+    /// asked on a press; Windows only from an area it was told is a title bar, which then takes
+    /// every press on it, so a button on one must be `stays_put`.
+    fn drags_window(self) -> Self {
+        self.window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, move_window)
+    }
+
+    /// Makes this a button on a title bar: pressed, it is pressed rather than moving the window.
+    fn stays_put(self) -> Self {
+        self.occlude().on_mouse_down(MouseButton::Left, keep_press)
+    }
+}
+
+impl<E: InteractiveElement> TitleBar for E {}
+
 /// Pressing an empty part of a title bar moves the window; a double press zooms it, as
 /// each system does.
-pub(super) fn move_window(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
+fn move_window(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
     if event.click_count >= 2 {
         window.zoom_window();
     } else {
@@ -95,10 +114,16 @@ impl Status {
     }
 }
 
+/// A window lower than this, in points, sets its sheets closer.
+const SHORT: f32 = 600.0;
+
+#[derive(Clone, Copy)]
 pub(super) struct SidebarButton {
     /// Room before it, clear of macOS's window buttons when they sit over the toolbar.
     pub start: f32,
     pub dot: Option<Rgba>,
+    /// Keeps the onigiri's room beside it, where it goes while the sidebar is hidden.
+    pub onigiri: bool,
 }
 
 pub(super) struct DeviceRow {
@@ -146,14 +171,20 @@ impl MusubiWindow {
             .as_f32()
     }
 
-    /// The window controls for Windows and KDE, drawn by Musubi; `None` elsewhere.
-    pub(super) fn chrome(&self, title: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The window controls for Windows and KDE, drawn by Musubi; `None` elsewhere. On Windows
+    /// the title bar is the app's top row, as Windows 11's own apps have it: the main window's
+    /// carries the sidebar's button and the mark, so they stay while the sidebar hides.
+    pub(super) fn chrome(
+        &self,
+        title: &str,
+        sidebar: Option<SidebarButton>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let p = self.palette;
         let height = chrome_height(p.look);
         if height == 0.0 || self.framed_by_system {
             return None;
         }
-        // No logo or app name here: the sidebar carries them, once.
         let bar = div()
             .id("chrome")
             .h(px(height))
@@ -163,9 +194,35 @@ impl MusubiWindow {
             .bg(p.chrome)
             .text_size(px(12.0))
             .text_color(p.muted)
-            .on_mouse_down(MouseButton::Left, move_window);
+            .drags_window();
         Some(match p.look {
             Look::Windows => bar
+                .child({
+                    let titled = |before: f32| {
+                        div()
+                            .pl(px(before))
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(title.to_owned())
+                            .into_any_element()
+                    };
+                    match sidebar {
+                        Some(button) => div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .pl(px(8.0))
+                            .child(self.sidebar_button(button.dot, cx))
+                            .child(if self.kind == super::Kind::Main {
+                                self.lockup(cx)
+                            } else {
+                                titled(4.0)
+                            })
+                            .into_any_element(),
+                        None => titled(16.0),
+                    }
+                })
                 .child(div().flex_1())
                 .child(self.caption_buttons(cx))
                 .into_any_element(),
@@ -199,7 +256,7 @@ impl MusubiWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_mouse_down(MouseButton::Left, keep_press)
+                .stays_put()
                 .child(icon(glyph, size, p.text))
         };
         div()
@@ -225,7 +282,7 @@ impl MusubiWindow {
                     .items_center()
                     .justify_center()
                     .hover(|style| style.bg(rgb(0xc42b1c)))
-                    .on_mouse_down(MouseButton::Left, keep_press)
+                    .stays_put()
                     .on_click(cx.listener(|_, _: &ClickEvent, window, _| window.remove_window()))
                     .child(
                         icon(Icon::Close, 16.0, p.text)
@@ -246,7 +303,7 @@ impl MusubiWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_mouse_down(MouseButton::Left, keep_press)
+                .stays_put()
                 .child(icon(glyph, 14.0, color))
         };
         div()
@@ -282,7 +339,7 @@ impl MusubiWindow {
             .justify_center()
             .bg(p.control)
             .hover(move |style| style.bg(p.card_hover))
-            .on_mouse_down(MouseButton::Left, keep_press)
+            .stays_put()
             .on_click(cx.listener(|_, _: &ClickEvent, window, _| window.remove_window()))
             .child(icon(Icon::Close, 14.0, p.text))
             .into_any_element()
@@ -314,7 +371,7 @@ impl MusubiWindow {
                 .size(px(12.0))
                 .rounded_full()
                 .bg(rgb(color))
-                .on_mouse_down(MouseButton::Left, keep_press)
+                .stays_put()
         };
         div()
             .flex()
@@ -366,10 +423,10 @@ impl MusubiWindow {
         let p = self.palette;
         let top = div()
             .id("sidebar-top")
+            .debug_selector(|| "sidebar-top".into())
             .flex_none()
             .when(p.look == Look::Mac, |top| {
-                top.h(px(MAC_BUTTONS_HEIGHT))
-                    .on_mouse_down(MouseButton::Left, move_window)
+                top.h(px(MAC_BUTTONS_HEIGHT)).drags_window()
             })
             .when(p.look == Look::Gnome, |top| {
                 top.h(px(plan::TOOLBAR))
@@ -378,7 +435,7 @@ impl MusubiWindow {
                     .justify_center()
                     .text_size(px(14.0))
                     .font_weight(FontWeight::BOLD)
-                    .on_mouse_down(MouseButton::Left, move_window)
+                    .drags_window()
                     .child(self.lockup(cx))
             })
             .when(matches!(p.look, Look::Windows | Look::Kde), |top| {
@@ -405,7 +462,10 @@ impl MusubiWindow {
                     .flex_col()
                     .gap(px(2.0))
                     .px(px(8.0))
-                    .when(p.look != Look::Gnome, |list| list.child(self.lockup(cx)))
+                    // GNOME has it in the header bar, Windows in the title bar.
+                    .when(!matches!(p.look, Look::Gnome | Look::Windows), |list| {
+                        list.child(self.lockup(cx))
+                    })
                     .children(self.every_mouse_rows(cx))
                     .child(div().my(px(10.0)).mx(px(10.0)).h(px(1.0)).bg(p.border))
                     .child(self.device_switcher(status, cx))
@@ -528,9 +588,20 @@ impl MusubiWindow {
             .items_center()
             .gap(px(8.0))
             .h(px(34.0))
-            .mb(px(4.0))
+            .when(self.palette.look != Look::Windows, |lockup| {
+                lockup.mb(px(4.0))
+            })
             .px(px(10.0))
-            .child(self.onigiri(&self.marks, super::Marks::SIDEBAR_POINTS, self.sidebar_face))
+            .child(self.onigiri(
+                &self.marks,
+                // In Windows' title bar, beside icons of 17 points.
+                if self.palette.look == Look::Windows {
+                    18.0
+                } else {
+                    super::Marks::SIDEBAR_POINTS
+                },
+                self.sidebar_face,
+            ))
             .child(
                 div()
                     .text_size(px(14.0))
@@ -548,6 +619,8 @@ impl MusubiWindow {
             // and from Buttons if its page is not offered.
             self.selected = 0;
             self.selected_name = None;
+            // A page too narrow for both shows the new mouse first, not an editor.
+            self.editor_alone = false;
             self.reset_editing();
             let settings = model
                 .devices
@@ -630,12 +703,39 @@ impl MusubiWindow {
                 .as_ref()
                 .map_or(plan::TOOLBAR_PADDING, |button| button.start)))
             .pr(px(plan::TOOLBAR_PADDING))
-            .border_b_1()
-            .border_color(p.border)
-            .when(matches!(p.look, Look::Mac | Look::Gnome), |bar| {
-                bar.on_mouse_down(MouseButton::Left, move_window)
+            // Windows 11 heads a page with its title, not a bar.
+            .when(p.look != Look::Windows, |bar| {
+                bar.border_b_1().border_color(p.border)
             })
-            .children(sidebar.map(|button| self.sidebar_button(button.dot, cx)))
+            .when(matches!(p.look, Look::Mac | Look::Gnome), |bar| {
+                bar.drags_window()
+            })
+            .when(self.editor_shown_alone(), |bar| {
+                bar.child(
+                    super::icon_chip(p, "back", Icon::ChevronLeft, self.lang.t(msg::BACK))
+                        .stays_put()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.back_to_the_mouse(cx);
+                        })),
+                )
+            })
+            .children(
+                sidebar
+                    .as_ref()
+                    .filter(|_| !self.editor_shown_alone())
+                    .map(|button| self.sidebar_button(button.dot, cx)),
+            )
+            .when(
+                sidebar.as_ref().is_some_and(|button| button.onigiri) && !self.editor_shown_alone(),
+                |bar| {
+                    bar.child(self.onigiri_at(
+                        super::teleport::Seat::Toolbar,
+                        &self.marks,
+                        super::Marks::SIDEBAR_POINTS,
+                        self.sidebar_face,
+                    ))
+                },
+            )
             .child(
                 div()
                     .flex_1()
@@ -646,7 +746,7 @@ impl MusubiWindow {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(if p.look == Look::Windows { 20.0 } else { 15.0 }))
+                            .text_size(px(if p.look == Look::Windows { 28.0 } else { 15.0 }))
                             .font_weight(if p.look == Look::Gnome {
                                 FontWeight::BOLD
                             } else {
@@ -668,17 +768,17 @@ impl MusubiWindow {
                 self.kind == super::Kind::Main && self.model.read(cx).can_undo(),
                 |bar| {
                     bar.child(
-                        super::icon_chip(p, "undo", Icon::Reset, self.lang.name("Undo")).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                        super::icon_chip(p, "undo", Icon::Reset, self.lang.name("Undo"))
+                            .stays_put()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.undo(cx);
-                            }),
-                        ),
+                            })),
                     )
                 },
             )
             .when(
                 self.page == Page::Mouse && self.tab == Tab::Buttons,
-                |bar| bar.child(self.profile_button(cx)),
+                |bar| bar.child(div().stays_put().child(self.profile_button(cx))),
             )
             .when(p.look == Look::Gnome && !self.framed_by_system, |bar| {
                 bar.child(self.gnome_close(cx))
@@ -700,7 +800,7 @@ impl MusubiWindow {
             .cursor_pointer()
             .hover(move |style| style.bg(p.card_hover))
             .active(move |style| style.bg(p.selected))
-            .on_mouse_down(MouseButton::Left, keep_press)
+            .stays_put()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_sidebar(cx)))
             .child(icon(Icon::Sidebar, 17.0, p.muted))
             .children(dot.map(|color| {
@@ -721,14 +821,25 @@ impl MusubiWindow {
     pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         // The device menu hangs from the switcher, which is going away or coming back.
         self.menu = None;
-        let shown = self.prefs(cx).sidebar;
         #[cfg(debug_assertions)]
         super::scene::sidebar_by_hand();
-        self.model.update(cx, |model, cx| {
-            let prefs = crate::prefs::Prefs {
-                sidebar: !shown,
-                ..model.prefs
+        if self.narrow {
+            self.peek = match self.peek {
+                Some(_) => None,
+                None => Some((self.page, self.tab)),
             };
+            cx.notify();
+            return;
+        }
+        let settings = matches!(self.kind, super::Kind::Settings(_));
+        self.model.update(cx, |model, cx| {
+            let mut prefs = model.prefs;
+            let shown = if settings {
+                &mut prefs.settings_sidebar
+            } else {
+                &mut prefs.sidebar
+            };
+            *shown = !*shown;
             model.set_prefs(prefs, cx);
         });
     }
@@ -798,7 +909,7 @@ impl MusubiWindow {
                 .justify_center()
                 .text_size(px(TAB_FONT))
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, keep_press)
+                .stays_put()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| pick(this, value, cx)))
                 .map(|item| {
                     if choice.selected {
@@ -887,7 +998,21 @@ impl MusubiWindow {
                 )
             })
             .opacity(shown)
-            .child(div().relative().top(px(lift)).child(panel))
+            .p(px(if self.window_height < SHORT {
+                8.0
+            } else {
+                16.0
+            }))
+            .child(
+                div()
+                    .id("overlay-sheet")
+                    .relative()
+                    .top(px(lift))
+                    .max_w_full()
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .child(panel),
+            )
             .into_any_element()
     }
 
@@ -932,16 +1057,20 @@ impl MusubiWindow {
             .into_any_element()
     }
 
+    /// A sheet over the window: no wider than the window, and closer set in a short one.
     pub(super) fn panel(&self) -> gpui::Div {
         let p = self.palette;
+        let short = self.window_height < SHORT;
+        let (gap, padding) = if short { (10.0, 14.0) } else { (20.0, 24.0) };
         div()
             .w(px(600.0))
+            .max_w_full()
             .flex()
             .flex_col()
-            .gap(px(20.0))
-            .p(px(24.0))
+            .gap(px(gap))
+            .p(px(padding))
             .rounded(px(p.radius_card + 4.0))
-            .bg(p.content)
+            .bg(super::buttons::float(p))
             .border_1()
             .border_color(p.border)
             .shadow_lg()
@@ -991,6 +1120,11 @@ impl MusubiWindow {
     fn add_device_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let l = self.lang;
+        let (art, space) = if self.window_height < SHORT {
+            (32.0, 8.0)
+        } else {
+            (44.0, 12.0)
+        };
         self.panel()
             .id("add-device")
             .child(self.panel_header(l.t(msg::ADD_A_DEVICE).into()))
@@ -1030,17 +1164,17 @@ impl MusubiWindow {
                     ),
                 ]
                 .into_iter()
-                .map(|(art, name, detail)| {
+                .map(|(picture, name, detail)| {
                     div()
                         .flex()
                         .items_center()
                         .gap(px(14.0))
-                        .p(px(12.0))
+                        .p(px(space))
                         .rounded(px(p.radius_card))
                         .bg(p.canvas)
                         .border_1()
                         .border_color(p.border)
-                        .child(self.thumbnail(art, 44.0))
+                        .child(self.thumbnail(picture, art))
                         .child(
                             div()
                                 .flex()
@@ -1053,11 +1187,19 @@ impl MusubiWindow {
             )
             .child(
                 div()
-                    .text_size(px(12.0))
-                    .text_color(p.muted)
-                    .child(l.t(msg::MORE_MICE_AND_KEYBOARDS_ARE_ON_THEIR_WAY)),
+                    .flex()
+                    .items_center()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .text_color(p.muted)
+                            .child(l.t(msg::MORE_MICE_AND_KEYBOARDS_ARE_ON_THEIR_WAY)),
+                    )
+                    .child(self.done_button(cx)),
             )
-            .child(div().flex().justify_end().child(self.done_button(cx)))
             .into_any_element()
     }
 }

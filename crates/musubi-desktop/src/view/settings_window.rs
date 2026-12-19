@@ -9,6 +9,7 @@ use gpui::{
 
 use super::{
     MusubiWindow,
+    frame::TitleBar as _,
     frame::{self, Choice, MAC_BUTTONS_HEIGHT},
     plan,
     shell::{Edge, Menu},
@@ -18,13 +19,16 @@ use crate::{
     assets::{Icon, icon},
     i18n::{Lang, Language, msg},
     login::{AtLogin, Unavailable},
-    prefs::{Look, Prefs, Style, Theme},
+    prefs::{Look, Prefs, Theme},
 };
 
 /// The window as it opens, and its least size, in points: About and updates fits without
 /// scrolling, and the Windows look's title bar keeps its buttons.
 pub(crate) const SETTINGS_SIZE: (f32, f32) = (760.0, 560.0);
-pub(crate) const SETTINGS_LEAST: (f32, f32) = (640.0, 440.0);
+pub(crate) const SETTINGS_LEAST: (f32, f32) = (460.0, 400.0);
+/// The narrowest Settings window its list of sections sits beside the page in; narrower, it
+/// comes over the page when asked for.
+const LIST_FITS: f32 = 600.0;
 const LIST: f32 = 200.0;
 const LIST_ROW: f32 = 30.0;
 /// Rows keep their words and controls this far inside a card.
@@ -105,6 +109,7 @@ impl MusubiWindow {
     pub(crate) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
         self.menu = None;
+        self.peek = None;
         cx.notify();
     }
 
@@ -144,12 +149,39 @@ impl MusubiWindow {
             Seat::Away
         };
         self.send_onigiri(seat, window);
+        let held = seat != Seat::Away;
+        if self.model.read(cx).onigiri_in_settings != held {
+            let model = self.model.clone();
+            // Not while drawing the model.
+            cx.defer(move |cx| {
+                model.update(cx, |model, cx| model.hold_onigiri_in_settings(held, cx))
+            });
+        }
         let body = match section {
             Section::General => self.general(cx),
             Section::Appearance => self.appearance(&prefs, cx),
             Section::Shortcuts => self.shortcuts(),
             Section::Permissions => self.permissions(cx),
             Section::About => self.about_updates(&prefs, cx),
+        };
+        self.narrow = window.viewport_size().width.as_f32() < LIST_FITS;
+        if !self.narrow {
+            self.peek = None;
+        }
+        let listed = self.follow(
+            ("sidebar", 0),
+            if prefs.settings_sidebar && !self.narrow {
+                1.0
+            } else {
+                0.0
+            },
+            &frame::SLIDE,
+        );
+        let windows = p.look == Look::Windows;
+        let sidebar_button = frame::SidebarButton {
+            start: plan::toolbar_start(self.window_buttons_end(window), LIST * listed),
+            dot: None,
+            onigiri: false,
         };
         let column = div()
             .w_full()
@@ -167,14 +199,19 @@ impl MusubiWindow {
             .flex()
             .flex_col()
             .bg(p.content)
-            .when(p.look == Look::Windows, |content| {
+            .when(windows && listed > 0.0, |content| {
                 content
                     .rounded_tl(px(p.radius_card))
                     .border_l_1()
                     .border_t_1()
                     .border_color(p.border)
             })
-            .child(self.toolbar(section.title(l), None, None, cx))
+            .child(self.toolbar(
+                section.title(l),
+                None,
+                (!windows).then_some(sidebar_button),
+                cx,
+            ))
             .child(div().flex_1().min_h_0().child(self.settings_scroll.area(
                 "settings-section",
                 p,
@@ -191,14 +228,18 @@ impl MusubiWindow {
             .when_some(font, |root, font| root.font_family(font))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .children(self.chrome(l.t(msg::SETTINGS), cx))
+            .children(self.chrome(l.t(msg::SETTINGS), windows.then_some(sidebar_button), cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .flex()
-                    .child(self.section_list(section, cx))
-                    .child(content),
+                    .when(listed > 0.0, |row| {
+                        row.child(self.section_list(section, LIST * listed, cx))
+                    })
+                    .child(content)
+                    .children(self.peeking_list(section, cx)),
             )
             .when_some(self.menu, |root, menu| {
                 root.children(self.choice_menu(menu, cx))
@@ -206,6 +247,11 @@ impl MusubiWindow {
             .children(self.overlay_layer(cx))
             .children(self.onigiri_trip())
             .into_any_element()
+    }
+
+    /// The list of sections over the page, in a narrow window.
+    fn peeking_list(&self, section: Section, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.over_the_page(LIST, cx, |this, cx| this.section_list(section, LIST, cx))
     }
 
     /// Drops open the menu a scene's `menu=` names, once.
@@ -216,14 +262,14 @@ impl MusubiWindow {
         }
         self.scene_played = true;
         self.menu = match super::scene::get("menu").as_deref() {
-            Some("style") => Some(Menu::Style),
             Some("language") => Some(Menu::Language),
             _ => None,
         };
     }
 
-    /// The sections, as the system's own settings list theirs.
-    fn section_list(&self, current: Section, cx: &mut Context<Self>) -> AnyElement {
+    /// The sections, as the system's own settings list theirs, `width` of them showing as the
+    /// list slides in or out.
+    fn section_list(&self, current: Section, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let l = self.lang;
         let top = div()
@@ -233,7 +279,7 @@ impl MusubiWindow {
                     .px(px(18.0))
                     .flex()
                     .items_center()
-                    .on_mouse_down(MouseButton::Left, frame::move_window)
+                    .drags_window()
                     .when(
                         !cfg!(target_os = "macos") && !self.framed_by_system,
                         |top| top.child(self.drawn_traffic_lights(cx)),
@@ -246,7 +292,7 @@ impl MusubiWindow {
                     .justify_center()
                     .text_size(px(14.0))
                     .font_weight(FontWeight::BOLD)
-                    .on_mouse_down(MouseButton::Left, frame::move_window)
+                    .drags_window()
                     .child(l.t(msg::SETTINGS))
             })
             .when(matches!(p.look, Look::Windows | Look::Kde), |top| {
@@ -292,16 +338,12 @@ impl MusubiWindow {
                 ))
                 .child(div().min_w_0().truncate().child(section.title(l)))
         });
-        div()
+        let list = div()
             .w(px(LIST))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .bg(p.sidebar)
-            .when(p.look != Look::Windows, |list| {
-                list.border_r_1().border_color(p.border)
-            })
             .child(top)
             .child(
                 div()
@@ -310,7 +352,18 @@ impl MusubiWindow {
                     .gap(px(2.0))
                     .px(px(8.0))
                     .children(rows),
-            )
+            );
+        div()
+            .debug_selector(|| "settings-list".to_owned())
+            .w(px(width))
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .bg(p.sidebar)
+            .when(p.look != Look::Windows, |slot| {
+                slot.border_r_1().border_color(p.border)
+            })
+            .child(list)
             .into_any_element()
     }
 
@@ -455,7 +508,7 @@ impl MusubiWindow {
         self.setting_row(l.t(msg::OPEN_AT_LOGIN), Some(l.t(detail).into()), control)
     }
 
-    /// Style and Language are menus, not segments (DESIGN.md, Components, Settings).
+    /// Language is a menu, not segments (DESIGN.md, Components, Settings).
     fn appearance(&self, prefs: &Prefs, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let l = self.lang;
@@ -468,17 +521,6 @@ impl MusubiWindow {
             })
             .collect();
         self.settings_card(vec![
-            self.setting_row(
-                l.t(msg::STYLE),
-                Some(
-                    l.fill(
-                        msg::STYLE_AUTOMATIC_FOLLOWS,
-                        &[&look_name(Style::Automatic.look())],
-                    )
-                    .into(),
-                ),
-                self.pop_button("style", style_name(l, prefs.style), Menu::Style, cx),
-            ),
             self.setting_row(
                 l.t(msg::THEME),
                 None,
@@ -691,13 +733,13 @@ impl MusubiWindow {
             .into_any_element()
     }
 
-    /// Style's or Language's menu, dropped from its button; `None` for the main window's menus.
+    /// Language's menu, dropped from its button; `None` for the main window's menus.
     pub(super) fn choice_menu(&self, menu: Menu, cx: &mut Context<Self>) -> Option<AnyElement> {
         let l = self.lang;
         let shown = self.model.read(cx).prefs;
         #[cfg(debug_assertions)]
         let shown = super::scene::prefs(shown);
-        let (anchor, choices): (&str, Vec<(&'static str, bool, Pick)>) = match menu {
+        let (anchor, choices): (&str, Vec<(&'static str, bool, Language)>) = match menu {
             Menu::Language => (
                 "language",
                 Language::all()
@@ -706,20 +748,7 @@ impl MusubiWindow {
                         (
                             language_name(l, language),
                             language == shown.language,
-                            Pick::Language(language),
-                        )
-                    })
-                    .collect(),
-            ),
-            Menu::Style => (
-                "style",
-                Style::ALL
-                    .into_iter()
-                    .map(|style| {
-                        (
-                            style_name(l, style),
-                            style == shown.style,
-                            Pick::Style(style),
+                            language,
                         )
                     })
                     .collect(),
@@ -739,13 +768,7 @@ impl MusubiWindow {
                 self.menu_row((anchor, index), lead, label.into(), None, false)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.menu = None;
-                        this.change_prefs(
-                            |prefs| match pick {
-                                Pick::Style(style) => prefs.style = style,
-                                Pick::Language(language) => prefs.language = language,
-                            },
-                            cx,
-                        );
+                        this.change_prefs(|prefs| prefs.language = pick, cx);
                     }))
                     .into_any_element()
             })
@@ -767,32 +790,8 @@ impl MusubiWindow {
     }
 }
 
-/// A choice in Style's or Language's menu.
-#[derive(Clone, Copy)]
-enum Pick {
-    Style(Style),
-    Language(Language),
-}
-
-fn style_name(l: Lang, style: Style) -> &'static str {
-    if style == Style::Automatic {
-        l.t(msg::AUTOMATIC)
-    } else {
-        style.label()
-    }
-}
-
 fn language_name(l: Lang, language: Language) -> &'static str {
     language.label().unwrap_or(l.t(msg::SYSTEM))
-}
-
-fn look_name(look: Look) -> &'static str {
-    match look {
-        Look::Mac => "macOS",
-        Look::Windows => "Windows 11",
-        Look::Kde => "KDE Plasma",
-        Look::Gnome => "GNOME",
-    }
 }
 
 #[cfg(test)]

@@ -21,6 +21,8 @@ mod instance;
 mod keys;
 mod layout;
 mod login;
+#[cfg(windows)]
+mod mica;
 mod model;
 mod motion;
 mod opening;
@@ -33,6 +35,8 @@ mod report;
 mod rice;
 mod sound;
 mod tray;
+#[cfg(any(windows, debug_assertions))]
+mod tray_menu;
 mod update;
 mod view;
 
@@ -185,6 +189,13 @@ fn main() {
         } else {
             open_window(cx);
         }
+        // A scene's `tray=menu` shows Windows' tray menu in the middle of the screen.
+        #[cfg(debug_assertions)]
+        if view::scene_tray_menu()
+            && let Some(screen) = cx.primary_display()
+        {
+            tray_menu::open(screen.visible_bounds().center(), cx);
+        }
         #[cfg(debug_assertions)]
         if let Some(section) = view::scene_settings() {
             open_settings(cx, Some(section));
@@ -200,14 +211,21 @@ pub fn window_bounds(cx: &App) -> Bounds<gpui::Pixels> {
     Bounds::centered(None, size(px(width), px(height)), cx)
 }
 
-/// Brings the window forward, opening it again if it was closed; the first time of all, the
-/// opening plays before it.
+/// Brings the window forward, opening it again if it was closed; the first time it is shown
+/// where the opening has never played, the opening plays before it.
 pub fn open_window(cx: &mut App) {
     let model = cx.global::<AppModel>().0.clone();
-    let first = model.update(cx, |model, cx| model.take_first_opening(cx));
+    model.update(cx, |model, cx| model.take_first_opening(cx));
+    let due = !model.read(cx).prefs.opening_seen;
+    // A scene shows the opening only when it names it.
     #[cfg(debug_assertions)]
-    let first = first || (view::scene_opening().is_some() && model.read(cx).window.is_none());
-    if first && !motion::reduced() {
+    let due = match view::scene_opening() {
+        Some(_) => model.read(cx).window.is_none(),
+        None => due && std::env::var_os("MUSUBI_SCENE").is_none(),
+    };
+    let plays = due && !motion::reduced();
+    model.update(cx, |model, cx| model.take_steps_due(plays, cx));
+    if plays {
         opening::play(model, cx);
     } else {
         show_window(cx);
@@ -218,12 +236,35 @@ pub fn show_window(cx: &mut App) {
     let model = cx.global::<AppModel>().0.clone();
     if let Some(handle) = model.read(cx).window
         && handle
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, _| {
+                set_seen(window, true);
+                window.activate_window();
+            })
             .is_ok()
     {
         cx.activate(true);
         return;
     }
+    open_main_window(true, cx);
+}
+
+/// Opens Musubi's window unseen, for `show_window` to show at once later: its first frames take
+/// a fifth of a second on an M3 Pro and 46 ms on a Windows desktop (both measured), too long a
+/// wait in the middle of an animation. Linux offers no window drawn but unseen.
+#[cfg(any(target_os = "macos", windows))]
+pub fn prepare_window(cx: &mut App) {
+    let model = cx.global::<AppModel>().0.clone();
+    if model.read(cx).window.is_none() {
+        open_main_window(false, cx);
+    }
+}
+
+fn open_main_window(seen: bool, cx: &mut App) {
+    debug_assert!(
+        seen || cfg!(any(target_os = "macos", windows)),
+        "not unseen here"
+    );
+    let model = cx.global::<AppModel>().0.clone();
     let bounds = window_bounds(cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -241,6 +282,7 @@ pub fn show_window(cx: &mut App) {
     let opened = cx.open_window(options, |window, cx| {
         #[cfg(target_os = "macos")]
         glass::attach(window);
+        set_seen(window, seen);
         let model = model.clone();
         cx.new(|cx| view::MusubiWindow::new(model, view::Kind::Main, window, cx))
     });
@@ -248,7 +290,17 @@ pub fn show_window(cx: &mut App) {
         Ok(handle) => model.update(cx, |model, _| model.window = Some(handle)),
         Err(error) => tracing::warn!(%error, "could not open the window"),
     }
+    // Brought forward even unseen: becoming the active window redraws it all, a hitch later on.
     cx.activate(true);
+}
+
+fn set_seen(window: &gpui::Window, seen: bool) {
+    #[cfg(target_os = "macos")]
+    glass::set_seen(window, seen);
+    #[cfg(windows)]
+    mica::set_seen(window, seen);
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = (window, seen);
 }
 
 /// Brings the Settings window forward, opening it if it is closed, at `section` when one is
@@ -324,10 +376,15 @@ pub fn allow_keys(cx: &mut App) {
 
 /// Transparent on macOS, for the sidebar material `glass::attach` puts under the window.
 fn backdrop() -> WindowBackgroundAppearance {
+    #[cfg(windows)]
+    return if mica::available() {
+        WindowBackgroundAppearance::MicaBackdrop
+    } else {
+        WindowBackgroundAppearance::Opaque
+    };
+    #[cfg(not(windows))]
     if cfg!(target_os = "macos") {
         WindowBackgroundAppearance::Transparent
-    } else if cfg!(windows) {
-        WindowBackgroundAppearance::MicaBackdrop
     } else {
         WindowBackgroundAppearance::Blurred
     }

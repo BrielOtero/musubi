@@ -53,10 +53,12 @@ mod teleport;
 mod updates;
 
 use frame::Choice;
+pub(crate) use onigiri::{Expression, paint_expression};
 pub(crate) use plan::{MIN_HEIGHT, MIN_WIDTH};
 use scroll::Scroll;
 use settings::Tab;
 pub(crate) use settings_window::{SETTINGS_LEAST, SETTINGS_SIZE, Section};
+pub(crate) use setup::{STEPS_ROUND, after_opening, first_step_due};
 use shell::Menu;
 
 /// Clicking and scrolling stay with the mouse: Musubi cannot switch off the mouse's own
@@ -234,6 +236,16 @@ pub struct MusubiWindow {
     composer: Option<shortcut::Composer>,
     /// The action palette is open for the chosen control's slot, or its one action.
     palette_open: bool,
+    /// On a page too narrow for both, the editor shown in place of the mouse
+    /// (`buttons::ONE_PANE`): a control was chosen, until the way back is taken.
+    editor_alone: bool,
+    /// Whether the page is too narrow for the mouse and the editor side by side.
+    one_pane: bool,
+    /// The sidebar over the page, in a window too narrow for it beside the page, and the page
+    /// it was asked for on: going to another closes it.
+    peek: Option<(Page, Tab)>,
+    /// Whether the window is too narrow for the sidebar beside the page.
+    narrow: bool,
     palette_query: String,
     /// The palette's highlighted row, counted across its groups.
     palette_row: usize,
@@ -317,6 +329,11 @@ pub struct MusubiWindow {
         allow(dead_code, reason = "macOS asks the window")
     )]
     forced_theme: Option<Theme>,
+    /// Whether the opening was playing over this window last frame.
+    under_opening: bool,
+    /// The theme Mica was tinted with, and the system's then.
+    #[cfg(windows)]
+    tinted: Option<(bool, bool)>,
     /// The system draws the window's frame and buttons, so the look's own stay out.
     framed_by_system: bool,
     /// The chosen control's name, which keeps it chosen when the controls shown change.
@@ -464,6 +481,12 @@ impl MusubiWindow {
             }),
         ];
         if matches!(kind, Kind::Settings(_)) {
+            // Its onigiri goes with it, back to the main window.
+            cx.on_release(|this: &mut Self, cx| {
+                this.model
+                    .update(cx, |model, cx| model.hold_onigiri_in_settings(false, cx));
+            })
+            .detach();
             // Back from System Settings, where opening at login may have been allowed.
             subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -513,6 +536,10 @@ impl MusubiWindow {
             recording: false,
             composer: None,
             palette_open: false,
+            editor_alone: false,
+            one_pane: false,
+            peek: None,
+            narrow: false,
             palette_query: String::new(),
             palette_row: 0,
             menu: None,
@@ -572,6 +599,9 @@ impl MusubiWindow {
             #[cfg(debug_assertions)]
             scene_played: false,
             forced_theme: None,
+            under_opening: false,
+            #[cfg(windows)]
+            tinted: None,
             motions: RefCell::new(Motions::new()),
             view: layout::View::Angled,
             editor_scroll: Scroll::default(),
@@ -645,8 +675,21 @@ impl MusubiWindow {
         }
         self.palette_open = false;
         self.selected = index;
+        self.editor_alone = true;
         self.reset_editing();
         cx.notify();
+    }
+
+    /// Back from the editor to the mouse, on a page too narrow for both.
+    fn back_to_the_mouse(&mut self, cx: &mut Context<Self>) {
+        self.editor_alone = false;
+        self.palette_open = false;
+        cx.notify();
+    }
+
+    /// Whether the toolbar leads back to the mouse: the editor is shown alone.
+    fn editor_shown_alone(&self) -> bool {
+        self.page == Page::Mouse && self.tab == Tab::Buttons && self.editor_alone && self.one_pane
     }
 
     /// Forgets a choice half made for the control that was chosen.
@@ -974,6 +1017,18 @@ impl MusubiWindow {
         if let Some((usage, modifiers)) = keys::pressed(&keystroke.key, modifiers) {
             self.assign(Action::Key { usage, modifiers }, cx);
         }
+    }
+
+    /// Where this window shows its onigiri, in the window, for the opening to land its mark
+    /// on: the first steps' while they last, else its seat at home.
+    pub(crate) fn onigiri_place(&self, cx: &gpui::App) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let seats = self.places.get();
+        let seat = if matches!(self.prefs(cx).setup, Setup::Step(_)) {
+            teleport::Seat::Steps
+        } else {
+            teleport::Seat::Home
+        };
+        seats[seat as usize].or(seats[teleport::Seat::Toolbar as usize])
     }
 
     /// The saved preferences, with a scene's over them in debug builds.
@@ -1399,7 +1454,7 @@ impl MusubiWindow {
     /// Works out the palette, language and font from the saved choice and the system,
     /// and asks the window for what the look needs of it.
     fn restyle(&mut self, prefs: &Prefs, window: &mut Window, cx: &mut Context<Self>) {
-        let look = prefs.style.look();
+        let look = look();
         #[cfg(target_os = "macos")]
         {
             // Forced before reading the appearance: the sidebar material follows the
@@ -1415,7 +1470,14 @@ impl MusubiWindow {
             }
         }
         let system_dark = is_dark(window.appearance());
-        self.palette = Palette::new(look, prefs.theme.is_dark(system_dark), self.accent);
+        let dark = prefs.theme.is_dark(system_dark);
+        // Again when the system's theme changes too: GPUI tints the window with it then.
+        #[cfg(windows)]
+        if self.tinted != Some((dark, system_dark)) {
+            crate::mica::set_dark(window, dark);
+            self.tinted = Some((dark, system_dark));
+        }
+        self.palette = Palette::new(look, dark, self.accent);
         self.lang = prefs.language.resolve();
         if self
             .font
@@ -1554,9 +1616,14 @@ impl MusubiWindow {
         let (allowed, dry_run) = self.access(cx);
         let viewport = window.viewport_size();
         self.window_height = viewport.height.as_f32();
+        self.fit_sidebar(viewport.width.as_f32());
         let shown = self.follow(
             ("sidebar", 0),
-            if prefs.sidebar { 1.0 } else { 0.0 },
+            if prefs.sidebar && !self.narrow {
+                1.0
+            } else {
+                0.0
+            },
             &frame::SLIDE,
         );
         let plan = plan::plan(plan::Sizes {
@@ -1572,7 +1639,7 @@ impl MusubiWindow {
         });
         self.keep_opening(plan.shows_sidebar(), cx);
         self.keep_offer(window, cx);
-        self.send_onigiri(self.seat(plan.shows_sidebar(), cx), window);
+        self.place_onigiri(prefs.sidebar, window, cx);
         #[cfg(debug_assertions)]
         if scene::get("press").as_deref() == Some("install") {
             let model = self.model.clone();
@@ -1632,10 +1699,17 @@ impl MusubiWindow {
             (None, Some(action)) => Some((l.fill(msg::LAST_ACTION, &[&action]), false)),
             (None, None) => None,
         };
+        self.one_pane = plan.content_width < buttons::ONE_PANE;
         let title = match self.page {
             Page::Home => l.t(msg::HOME).to_owned(),
             Page::AllMice => l.t(msg::SCROLLING).to_owned(),
-            Page::Mouse => l.name(self.tab.label()),
+            Page::Mouse => match controls
+                .get(self.selected)
+                .filter(|_| self.editor_shown_alone())
+            {
+                Some(control) => l.name(control.spot.name),
+                None => l.name(self.tab.label()),
+            },
         };
         let window_title = if any {
             l.t(msg::ANY_MOUSE).to_owned()
@@ -1652,6 +1726,15 @@ impl MusubiWindow {
             None => self.buttons_page(&controls, plan.content_width, plan.body_height, cx),
         };
         let font = self.font.as_ref().and_then(|(_, font)| font.clone());
+        // On Windows the button sits in the title bar, beside the mark.
+        let windows = p.look == Look::Windows;
+        let sidebar_button = Some(frame::SidebarButton {
+            start: plan.toolbar_start,
+            dot: status
+                .dot(p)
+                .filter(|_| !plan.shows_sidebar() && self.peek.is_none()),
+            onigiri: self.onigiri_room(teleport::Seat::Toolbar),
+        });
         let main = div()
             .flex_1()
             .min_w_0()
@@ -1665,15 +1748,7 @@ impl MusubiWindow {
                     .border_t_1()
                     .border_color(p.border)
             })
-            .child(self.toolbar(
-                &title,
-                subtitle,
-                Some(frame::SidebarButton {
-                    start: plan.toolbar_start,
-                    dot: status.dot(p).filter(|_| !prefs.sidebar),
-                }),
-                cx,
-            ))
+            .child(self.toolbar(&title, subtitle, sidebar_button.filter(|_| !windows), cx))
             .child(div().flex_1().min_h_0().child(body));
         div()
             .relative()
@@ -1685,16 +1760,18 @@ impl MusubiWindow {
             .when_some(font, |root, font| root.font_family(font))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .children(self.chrome(&window_title, cx))
+            .children(self.chrome(&window_title, sidebar_button.filter(|_| windows), cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .relative()
                     .when(plan.shows_sidebar(), |row| {
                         row.child(self.sidebar(&status, plan.sidebar, cx))
                     })
-                    .child(main),
+                    .child(main)
+                    .children(self.peeking_sidebar(&status, cx)),
             )
             .children(self.corner_lights(cx))
             .when_some(self.menu, |root, menu| {
@@ -1705,6 +1782,94 @@ impl MusubiWindow {
             .children(self.onigiri_trip())
             .children(self.opening_light())
             .into_any_element()
+    }
+
+    /// Whether a window `width` wide has room for the sidebar beside the page; without it, the
+    /// sidebar over the page closes on going to another page.
+    fn fit_sidebar(&mut self, width: f32) {
+        self.narrow = width < plan::SIDEBAR_FITS;
+        if self.narrow {
+            self.peek = self.peek.filter(|on| *on == (self.page, self.tab));
+        } else {
+            self.peek = None;
+        }
+    }
+
+    /// Sends the main window's onigiri where it belongs: nowhere while Settings or the opening
+    /// shows it, else by where the sidebar is going (`sidebar` is the saved choice).
+    fn place_onigiri(&mut self, sidebar: bool, window: &Window, cx: &mut Context<Self>) {
+        let opening = self.model.read(cx).opening_playing;
+        let seat = if self.model.read(cx).onigiri_in_settings || opening {
+            teleport::Seat::Away
+        } else {
+            // Where the sidebar is going, not where it is: the onigiri leaves as it starts to go.
+            let docked = sidebar && !self.narrow;
+            self.seat(docked || self.peek.is_some(), cx)
+        };
+        // The opening's mark ends exactly where this one rests: it is there, not landing.
+        if std::mem::replace(&mut self.under_opening, opening) && !opening {
+            self.trip = teleport::Trip::resting(seat);
+        }
+        self.send_onigiri(seat, window);
+    }
+
+    /// The sidebar over the page, in a window too narrow for it beside the page.
+    fn peeking_sidebar(
+        &self,
+        status: &frame::Status,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.over_the_page(plan::SIDEBAR, cx, |this, cx| {
+            this.sidebar(status, plan::SIDEBAR, cx)
+        })
+    }
+
+    /// `panel`, `width` wide, sliding in from the edge over the page while `peek` is set, with
+    /// the page dimmed behind it; a click on the page puts it away.
+    pub(super) fn over_the_page(
+        &self,
+        width: f32,
+        cx: &mut Context<Self>,
+        panel: impl FnOnce(&Self, &mut Context<Self>) -> AnyElement,
+    ) -> Option<AnyElement> {
+        let shown = self.follow(
+            ("peek", 0),
+            if self.peek.is_some() { 1.0 } else { 0.0 },
+            &frame::SLIDE,
+        );
+        if shown <= 0.0 {
+            return None;
+        }
+        let p = self.palette;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .tagged("peek-scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(gpui::rgba(0x0000_0048))
+                        .opacity(shown)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.peek = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(-width * (1.0 - shown)))
+                        .bg(p.solid(p.sidebar))
+                        .shadow_lg()
+                        .occlude()
+                        .child(panel(self, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The panel over the window, fading in or out, while any of it shows.
@@ -1950,6 +2115,15 @@ pub(crate) fn is_dark(appearance: WindowAppearance) -> bool {
     )
 }
 
+/// This system's look, or in debug builds another a scene asks for.
+pub(crate) fn look() -> Look {
+    #[cfg(debug_assertions)]
+    if let Some(look) = scene::look() {
+        return look;
+    }
+    Look::of_this_system()
+}
+
 /// Whether a scene asks for the opening, and the moment it holds it at, in seconds.
 #[cfg(debug_assertions)]
 pub(crate) fn scene_opening() -> Option<Option<f32>> {
@@ -1958,6 +2132,11 @@ pub(crate) fn scene_opening() -> Option<Option<f32>> {
             .and_then(|ms| ms.parse().ok())
             .map(|ms: f32| ms / 1000.0)
     })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn scene_tray_menu() -> bool {
+    scene::get("tray").as_deref() == Some("menu")
 }
 
 /// The window size a scene's `size=<width>x<height>` asks for.

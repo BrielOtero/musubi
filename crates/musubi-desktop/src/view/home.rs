@@ -122,16 +122,19 @@ impl MusubiWindow {
             .or_else(|| status.devices.iter().find(|device| device.live))
             .or_else(|| status.devices.first())?;
         let in_hand = self.mouse_in_hand(main, cx);
+        // None fits beside it on a narrow page: they go under it, one to a row.
+        let under = beside == 0;
         let others: Vec<AnyElement> = status
             .devices
             .iter()
             .filter(|device| device.index != main.index)
-            .take(beside)
-            .map(|device| self.mouse_beside(device, cx))
+            .take(if under { BESIDE } else { beside })
+            .map(|device| self.mouse_beside(device, under, cx))
             .collect();
         Some(
             div()
                 .flex()
+                .when(under, |shelf| shelf.flex_col())
                 .rounded(px(p.radius_card))
                 .border_1()
                 .border_color(p.border)
@@ -176,7 +179,8 @@ impl MusubiWindow {
             .into_any_element()
     }
 
-    fn mouse_beside(&self, device: &DeviceRow, cx: &mut Context<Self>) -> AnyElement {
+    /// Another mouse: a column beside the one in hand, or a row `under` it.
+    fn mouse_beside(&self, device: &DeviceRow, under: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let l = self.lang;
         let set = self.set_controls(device.index, cx).len();
@@ -185,20 +189,12 @@ impl MusubiWindow {
         } else {
             l.fill(msg::BUTTONS_CHANGED, &[&set])
         };
-        div()
-            .debug_selector(|| format!("beside-{}", device.index))
-            .w(px(BESIDE_WIDTH))
-            .flex_none()
-            .border_l_1()
-            .border_color(p.border)
-            .p(px(16.0))
+        let words = div()
+            .min_w_0()
             .flex()
             .flex_col()
-            .items_center()
             .gap(px(6.0))
-            .text_center()
-            .when(!device.live, |column| column.opacity(0.7))
-            .child(self.mouse_picture(device.art, 120.0, 96.0, device.index, cx))
+            .when(!under, |words| words.items_center())
             .child(
                 div()
                     .text_size(px(14.0))
@@ -206,9 +202,39 @@ impl MusubiWindow {
                     .child(super::short_name(&device.name)),
             )
             .child(self.state_line(device))
-            .child(div().text_size(px(12.0)).text_color(p.muted).child(line))
-            .child(self.buttons_link(device.index, cx))
-            .into_any_element()
+            .child(div().text_size(px(12.0)).text_color(p.muted).child(line));
+        let mouse = div()
+            .debug_selector(|| format!("beside-{}", device.index))
+            .flex_none()
+            .border_color(p.border)
+            .flex()
+            .gap(px(6.0))
+            .when(!device.live, |mouse| mouse.opacity(0.7));
+        if under {
+            mouse
+                .w_full()
+                .border_t_1()
+                .px(px(20.0))
+                .py(px(12.0))
+                .items_center()
+                .gap(px(16.0))
+                .child(self.mouse_picture(device.art, 72.0, 56.0, device.index, cx))
+                .child(words.flex_1())
+                .child(self.buttons_link(device.index, cx))
+                .into_any_element()
+        } else {
+            mouse
+                .w(px(BESIDE_WIDTH))
+                .border_l_1()
+                .p(px(16.0))
+                .flex_col()
+                .items_center()
+                .text_center()
+                .child(self.mouse_picture(device.art, 120.0, 96.0, device.index, cx))
+                .child(words)
+                .child(self.buttons_link(device.index, cx))
+                .into_any_element()
+        }
     }
 
     fn state_line(&self, device: &DeviceRow) -> AnyElement {

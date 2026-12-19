@@ -154,12 +154,17 @@ const GROUPS: [(Msg, Icon, &[Action]); 5] = [
 /// A surface one step above the content it floats over: lighter in the dark, where a
 /// shadow barely shows.
 pub(super) fn float(p: Palette) -> Rgba {
+    let page = p.solid(p.content);
     if p.dark {
-        mix(p.content, rgb(0xffffff), 0.06)
+        mix(page, rgb(0xffffff), 0.06)
     } else {
-        p.content
+        page
     }
 }
+
+/// A page narrower than this shows the mouse or the editor, not both: beside the editor the
+/// mouse would be too small to point at its buttons.
+pub(super) const ONE_PANE: f32 = 640.0;
 
 /// The stage's width beside the editor while the library is closed.
 pub(super) fn stage_width(content: f32) -> f32 {
@@ -247,12 +252,24 @@ impl MusubiWindow {
             if self.palette_open { 1.0 } else { 0.0 },
             &LIBRARY_SLIDE,
         );
-        let library = LIBRARY_WIDTH * shown;
-        let closed = stage_width(width);
-        // Open, the library takes the stage's room first, so the editor keeps its width.
-        let open = width - LIBRARY_WIDTH - EDITOR_WIDTH;
-        let open = if open < STAGE_LEAST { 0.0 } else { open };
-        let stage = closed + (open - closed) * shown;
+        let one_pane = width < ONE_PANE;
+        // One at a time, the library comes over the whole page.
+        let docked = if one_pane { width } else { LIBRARY_WIDTH };
+        let library = docked * shown;
+        let (stage, editor) = if one_pane {
+            if self.editor_alone {
+                (0.0, width - library)
+            } else {
+                (width, 0.0)
+            }
+        } else {
+            let closed = stage_width(width);
+            // Open, the library takes the stage's room first, so the editor keeps its width.
+            let open = width - LIBRARY_WIDTH - EDITOR_WIDTH;
+            let open = if open < STAGE_LEAST { 0.0 } else { open };
+            let stage = closed + (open - closed) * shown;
+            (stage, width - stage - library)
+        };
         let body = height - super::profiles::SUMMARY_HEIGHT;
         // The library runs the page's full height beside everything else, profile bar
         // included, so it reads as a panel of its own.
@@ -276,13 +293,17 @@ impl MusubiWindow {
                             .when(stage >= 1.0, |row| {
                                 row.child(self.stage(controls, stage, body, cx))
                             })
-                            .when_some(controls.get(self.selected).copied(), |row, control| {
-                                row.child(self.editor(control, width - stage - library, cx))
-                            }),
+                            .when_some(
+                                controls
+                                    .get(self.selected)
+                                    .copied()
+                                    .filter(|_| editor >= 1.0),
+                                |row, control| row.child(self.editor(control, editor, cx)),
+                            ),
                     ),
             )
             .when(library >= 1.0, |page| {
-                page.child(self.action_library(library, shown, cx))
+                page.child(self.action_library(library, docked, shown, cx))
             })
             .children(self.app_list(cx))
             .into_any_element()
@@ -1558,9 +1579,15 @@ impl MusubiWindow {
         true
     }
 
-    /// The action library (DESIGN.md, Components, Library); `shown` is how far it has slid
-    /// open, 0 to 1.
-    fn action_library(&self, width: f32, shown: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// The action library (DESIGN.md, Components, Library), `width` of it showing as it slides
+    /// in to be `full` wide; `shown` is how far it has slid open, 0 to 1.
+    fn action_library(
+        &self,
+        width: f32,
+        full: f32,
+        shown: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
         let l = self.lang;
         let groups = self.palette_groups();
@@ -1773,7 +1800,7 @@ impl MusubiWindow {
                     .top_0()
                     .bottom_0()
                     .left_0()
-                    .w(px(LIBRARY_WIDTH))
+                    .w(px(full))
                     .flex()
                     .flex_col()
                     .opacity(shown)
@@ -1849,6 +1876,27 @@ mod tests {
     use musubi_core::Swipe;
 
     use super::*;
+
+    #[test]
+    fn what_floats_is_solid_even_over_a_see_through_page() {
+        use crate::prefs::Look;
+        for look in [Look::Mac, Look::Windows, Look::Kde, Look::Gnome] {
+            for dark in [false, true] {
+                let mut p = Palette::new(look, dark, None);
+                assert_eq!(float(p).a, 1.0, "{look:?}");
+                assert_eq!(
+                    p.solid(p.sidebar).a,
+                    1.0,
+                    "the sidebar over the page, {look:?}"
+                );
+                // As the page is over Mica.
+                p.content = gpui::rgba(if dark { 0x3a3a3a4d } else { 0xffffff80 });
+                let floating = float(p);
+                assert_eq!(floating.a, 1.0, "{look:?} over Mica");
+                assert_eq!(floating.r < 0.5, dark, "it keeps the theme");
+            }
+        }
+    }
 
     #[test]
     fn a_click_opens_the_quarter_its_angle_falls_in() {
