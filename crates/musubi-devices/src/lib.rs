@@ -16,6 +16,8 @@ pub mod report;
 mod simulated;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod windows;
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -612,9 +614,10 @@ fn run(events: &Sender<DeviceEvent>, settings: &SettingsHandle) {
             }
         }
         // After the receivers, so the mouse on Bluetooth wins over its receiver's entry.
-        let bluetooth = api
-            .device_list()
-            .find_map(|info| Some((asus::bluetooth(info)?, info.product_string()?.to_owned())));
+        let bluetooth = api.device_list().find_map(|info| {
+            let model = asus::bluetooth(info).filter(|_| connected(info))?;
+            Some((model, info.product_string()?.to_owned()))
+        });
         *lock(&bluetooth_ids) = bluetooth.iter().map(|(model, _)| model.info().id).collect();
         let event = match (bluetooth, on_bluetooth) {
             (Some((model, name)), None) => {
@@ -1503,5 +1506,16 @@ impl Channel {
             Err(error) if sent => Err(DeviceError::Unconfirmed(Box::new(error))),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Whether the system has the device connected now, not only paired.
+fn connected(info: &hidapi::DeviceInfo) -> bool {
+    #[cfg(windows)]
+    return windows::connected(info.path());
+    #[cfg(not(windows))]
+    {
+        let _ = info;
+        true
     }
 }

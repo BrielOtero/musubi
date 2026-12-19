@@ -23,3 +23,8 @@ uuid = "1"
 # Windows reads HID devices through its own API, with no C library to build.
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "2.6", features = ["windows-native"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Devices_DeviceQuery",
+  "Win32_Devices_Properties",
+  "Win32_Foundation",
+] }
