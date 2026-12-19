@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/musubi-dark.webp">
-    <img src=".github/musubi-light.webp" width="880" alt="Musubi's window, with a gesture set for a mouse button. Behind it, an onigiri in sunglasses surfs a great wave of rice on a slice of salmon.">
+    <img src=".github/musubi-light.webp" width="880" alt="The onigiri and the word musubi, with a trail of rice grains leading to Musubi's window, where a mouse button is given gestures.">
   </picture>
 </p>
 
